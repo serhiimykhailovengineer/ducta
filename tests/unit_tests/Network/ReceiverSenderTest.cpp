@@ -47,7 +47,7 @@ inline int source_count = 0;
 struct ByteSource
 {
     IO::TOutput<Span<uint8_t const>> bytes;
-    uint8_t frame = 0;
+    int frame = 0; // wider than the payload byte: it does not wrap
     uint8_t buffer[2] = {0xCD, 0};
 
     void init()
@@ -59,7 +59,7 @@ struct ByteSource
         ++frame;
         if (frame <= source_count)
         {
-            buffer[1] = frame;
+            buffer[1] = static_cast<uint8_t>(frame);
             bytes.set(Span<uint8_t const>{buffer, sizeof(buffer)});
         }
     }
@@ -447,7 +447,8 @@ TEST_F(NetworkNodes, tcp_client_receiver_and_sender_use_one_connection)
             auto more = server.accept(second);
             second_came = second_came || (more && *more);
             read_stream(client, from_sender);
-            if (from_sender.size() >= 6 && !answered)
+            /* The first value can be dropped while the connection is in progress */
+            if (from_sender.size() >= 2 && !answered)
             {
                 write_stream(client, {0x55, 0x66});
                 answered = true;

@@ -81,7 +81,7 @@ public:
             report_drop(StringView{"the WebSocket connection is not open"});
             return;
         }
-        if (!m_ws.send(bytes, format == Link::Format::Text))
+        if (!m_ws.send(bytes, {}, format == Link::Format::Text))
         {
             report_drop(StringView{"the send buffer is full"});
             return;
@@ -160,12 +160,16 @@ public:
         }
     }
 
+    /* The first client changes in each call, so that a busy client cannot fill the inbox of
+     * every frame before the others */
     void receive(Inbox& inbox) override
     {
-        for (Client& client : m_clients)
+        size_t const count = DUCTA_MAX_WS_CLIENTS;
+        for (size_t i = 0; i < count; ++i)
         {
-            client.ws.receive(&inbox);
+            m_clients[(m_first + i) % count].ws.receive(&inbox);
         }
+        m_first = (m_first + 1) % count;
     }
 
     void discard() override
@@ -186,7 +190,7 @@ public:
             if (client.ws.is_open())
             {
                 any = true;
-                all = client.ws.send(bytes, format == Link::Format::Text) && all;
+                all = client.ws.send(bytes, {}, format == Link::Format::Text) && all;
             }
         }
         if (!any)
@@ -278,6 +282,7 @@ private:
 private:
     TCPSocket m_listener;
     Client m_clients[DUCTA_MAX_WS_CLIENTS];
+    size_t m_first = 0;
     WSSettings m_settings;
     bool m_drop_reported = false;
     bool m_accept_error_reported = false;

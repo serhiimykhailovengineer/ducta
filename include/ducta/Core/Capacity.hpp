@@ -198,6 +198,12 @@
 #define DUCTA_WS_BUFFER_BYTES DUCTA_PROFILE_VALUE(4096, 1024)
 #endif
 
+// Milliseconds that a WebSocket client has to finish the opening handshake; after them the
+// connection closes, so that idle connections cannot keep the places of a server
+#ifndef DUCTA_WS_HANDSHAKE_TIMEOUT_MS
+#define DUCTA_WS_HANDSHAKE_TIMEOUT_MS 5000
+#endif
+
 // Clients of a WebSocket server at the same time; each keeps two DUCTA_WS_BUFFER_BYTES buffers
 // inside the node with the embedded backend
 #ifndef DUCTA_MAX_WS_CLIENTS

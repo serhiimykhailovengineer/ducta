@@ -19,7 +19,7 @@ namespace ducta {
 namespace Network {
 namespace Private {
 
-class Sha1
+class SHA1
 {
 public:
     using Digest = Array<uint8_t, 20>;

@@ -21,4 +21,9 @@ if (NOT DUCTA_NODE_STORAGE_BYTES)
     target_compile_definitions(${TARGET_NAME} PRIVATE DUCTA_NODE_STORAGE_BYTES=65536)
 endif()
 
+# A short opening-handshake timeout, so that the test of idle connections is quick
+if (NOT DUCTA_WS_HANDSHAKE_TIMEOUT_MS)
+    target_compile_definitions(${TARGET_NAME} PRIVATE DUCTA_WS_HANDSHAKE_TIMEOUT_MS=300)
+endif()
+
 gtest_discover_tests(${TARGET_NAME})

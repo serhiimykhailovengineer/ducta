@@ -140,7 +140,7 @@ platform:
 |---|---|
 | Linux, macOS | BSD sockets |
 | ESP32 (ESP-IDF, Arduino) | BSD sockets (lwIP) |
-| Windows | Winsock 2 (CMake and Conan link `ws2_32`) |
+| Windows | Winsock 2 (CMake and Conan link `ws2_32`, and `bcrypt` for the WebSocket masks) |
 | ESP8266 (Arduino) | `WiFiUDP`, `WiFiClient`, `WiFiServer` |
 
 To select the backend yourself, define `DUCTA_NETWORK_BACKEND` as `DUCTA_NETWORK_BACKEND_BSD`,
@@ -198,12 +198,22 @@ WebSocket (RFC 6455):
 - `subprotocol`: the client asks for it, and the server accepts it if the client asks for it
   (for Foxglove / Lichtblick: `foxglove.websocket.v1`).
 - `format` of a `Sender`: `binary` (default) or `text` (the bytes must be UTF-8).
+- The nodes follow RFC 6455 strictly: a server answers 400 (or 426 for another version) to a
+  request that is not a correct upgrade, a client closes on an answer that is not exactly 101 or
+  selects what it did not ask for, frames with a length that is not in its shortest form close
+  with 1002, and text messages and close reasons that are not UTF-8 close with 1007.
+- A client must finish the opening handshake in `DUCTA_WS_HANDSHAKE_TIMEOUT_MS` (5000); else the
+  server closes the connection, so that idle connections cannot keep its places.
+- The masks of client frames and the handshake key come from the secure random source of the
+  platform (`BCryptGenRandom`, `arc4random_buf`, `getrandom`, `esp_fill_random`,
+  `os_get_random`).
 - Each connection has two buffers of `DUCTA_WS_BUFFER_BYTES` (4096, `mcu`: 1024) with the
   embedded backend: the longest message and the handshake of the client (a browser sends about
   500 bytes) must fit. The standard backend grows them (at most 16 MiB).
 - With the embedded backend every `Receiver` and `Sender` has room for the largest protocol,
   thus WebSocket makes them larger (`mcu`: about 3.5 KB and 2.8 KB). Set
-  `DUCTA_NETWORK_WEBSOCKET=0` to remove WebSocket and make them small again.
+  `DUCTA_NETWORK_WEBSOCKET=0` (CMake option, or in `ducta_config.hpp`) to remove WebSocket and
+  make them small again.
 
 ```json
 "ws": { "type": "Receiver", "config": { "protocol": "ws", "local_port": 8765,

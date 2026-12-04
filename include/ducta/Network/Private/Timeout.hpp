@@ -15,8 +15,9 @@ namespace Private {
 /* Milliseconds of a timeout, rounded up, so that a short timeout does not become zero */
 inline int timeout_milliseconds(Chrono::TimestampUS timeout) noexcept
 {
-    auto const microseconds = timeout.count() > 0 ? timeout.count() : 0;
-    auto const milliseconds = (microseconds + 999) / 1000;
+    auto const microseconds = std::max<int64_t>(timeout.count(), static_cast<int64_t>(0));
+    /* Division and remainder: no addition, thus no overflow for the largest timeout */
+    auto const milliseconds = microseconds / 1000 + (microseconds % 1000 != 0 ? 1 : 0);
     return milliseconds > 0x7FFFFFFF ? 0x7FFFFFFF : static_cast<int>(milliseconds);
 }
 

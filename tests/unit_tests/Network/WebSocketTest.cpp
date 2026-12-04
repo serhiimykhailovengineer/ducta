@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <string>
@@ -12,9 +13,14 @@
 #include "ducta/IO/DefineOutputs.hpp"
 #include "ducta/IO/TInput.hpp"
 #include "ducta/IO/TOutput.hpp"
+#include "ducta/Network/Private/Timeout.hpp"
+#include "ducta/Network/Private/WebSocket/Connection.hpp"
 #include "ducta/Network/Private/WebSocket/Frame.hpp"
+#include "ducta/Network/Private/WebSocket/Random.hpp"
+#include "ducta/Network/Private/WebSocket/UTF8.hpp"
 #include "ducta/Network/Private/WebSocket/Handshake.hpp"
-#include "ducta/Network/Private/WebSocket/Sha1.hpp"
+#include "ducta/Network/Private/WebSocket/SHA1.hpp"
+#include "ducta/Core/Capacity.hpp"
 #include "ducta/Network/Receiver.hpp"
 #include "ducta/Network/Sender.hpp"
 #include "ducta/Pipeline/DeclareNode.hpp"
@@ -56,7 +62,7 @@ inline int source_count = 0;
 struct ByteSource
 {
     IO::TOutput<Span<uint8_t const>> bytes;
-    uint8_t frame = 0;
+    int frame = 0; // wider than the payload byte: it does not wrap
     uint8_t buffer[2] = {0xCD, 0};
 
     void init()
@@ -68,7 +74,7 @@ struct ByteSource
         ++frame;
         if (frame <= source_count)
         {
-            buffer[1] = frame;
+            buffer[1] = static_cast<uint8_t>(frame);
             bytes.set(Span<uint8_t const>{buffer, sizeof(buffer)});
         }
     }
@@ -327,9 +333,9 @@ protected:
 TEST(WebSocketParts, sha1_test_vectors)
 {
     auto hex = [](std::string const& text) {
-        P::Sha1 sha1;
+        P::SHA1 sha1;
         sha1.update(Span<uint8_t const>{reinterpret_cast<uint8_t const*>(text.data()), text.size()});
-        P::Sha1::Digest const digest = sha1.finish();
+        P::SHA1::Digest const digest = sha1.finish();
         std::string out;
         char buffer[3];
         for (uint8_t const byte : digest)
@@ -436,6 +442,80 @@ TEST(WebSocketParts, http_headers)
     EXPECT_FALSE(P::http_list_has(P::http_header(view, "Sec-WebSocket-Protocol"), "b"));
     EXPECT_TRUE(P::http_header(view, "Missing").empty());
 }
+
+TEST(WebSocketParts, payload_lengths_must_use_the_shortest_form)
+{
+    uint8_t const short16[] = {0x82, 0x7E, 0x00, 0x7D};                         // 125 in the 16-bit form
+    uint8_t const short64[] = {0x82, 0x7F, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};        // 65535 in the 64-bit form
+    uint8_t const right16[] = {0x82, 0x7E, 0x00, 0x7E};                         // 126
+    P::WSFrameHeader header;
+    EXPECT_EQ(P::ws_parse_header(Span<uint8_t const>{short16, 4}, header), P::WSParse::Invalid);
+    EXPECT_EQ(P::ws_parse_header(Span<uint8_t const>{short64, 10}, header), P::WSParse::Invalid);
+    EXPECT_EQ(P::ws_parse_header(Span<uint8_t const>{right16, 4}, header), P::WSParse::Complete);
+}
+
+TEST(WebSocketParts, keys_must_be_base64_of_16_bytes)
+{
+    EXPECT_TRUE(P::ws_key_valid("dGhlIHNhbXBsZSBub25jZQ=="));
+    EXPECT_FALSE(P::ws_key_valid("dGhlIHNhbXBsZSBub25jZR=="));  // the last bits are not zero
+    EXPECT_FALSE(P::ws_key_valid("dGhlIHNhbXBsZSBub25jZQ="));   // 23 characters
+    EXPECT_FALSE(P::ws_key_valid("dGhlIHNhbXBsZSBub25j*Q=="));  // not Base64
+    EXPECT_FALSE(P::ws_key_valid("dGhlIHNhbXBsZSBub25jZQAA"));  // no padding: 18 bytes
+}
+
+TEST(WebSocketParts, utf8_check)
+{
+    auto valid = [](std::vector<uint8_t> const& bytes) { return P::utf8_valid(bytes.data(), bytes.size()); };
+    EXPECT_TRUE(valid({}));
+    EXPECT_TRUE(valid({'a', 0xD0, 0xBF, 0xE2, 0x82, 0xAC, 0xF0, 0x9F, 0x98, 0x80})); // a, п, €, 😀
+    EXPECT_FALSE(valid({0xC3, 0x28}));             // a bad continuation byte
+    EXPECT_FALSE(valid({0xC0, 0xAF}));             // overlong
+    EXPECT_FALSE(valid({0xED, 0xA0, 0x80}));       // a surrogate
+    EXPECT_FALSE(valid({0xF4, 0x90, 0x80, 0x80})); // above U+10FFFF
+    EXPECT_FALSE(valid({0xE2, 0x82}));             // cut
+}
+
+TEST(WebSocketParts, close_statuses_on_the_wire)
+{
+    for (uint16_t const status : {1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999})
+    {
+        EXPECT_TRUE(P::ws_close_status_valid(status)) << status;
+    }
+    for (uint16_t const status : {0, 999, 1004, 1005, 1006, 1015, 1016, 2999, 5000})
+    {
+        EXPECT_FALSE(P::ws_close_status_valid(status)) << status;
+    }
+}
+
+TEST(WebSocketParts, subprotocols_are_case_sensitive)
+{
+    EXPECT_FALSE(P::http_list_has("CHAT, x", "chat", true));
+    EXPECT_TRUE(P::http_list_has("x, chat", "chat", true));
+    EXPECT_TRUE(P::http_list_has("CHAT", "chat")); // Upgrade and Connection ignore the case
+}
+
+TEST(WebSocketParts, timeouts_round_up_without_overflow)
+{
+    using P::timeout_milliseconds;
+    EXPECT_EQ(timeout_milliseconds(Chrono::TimestampUS{-5}), 0);
+    EXPECT_EQ(timeout_milliseconds(Chrono::TimestampUS{0}), 0);
+    EXPECT_EQ(timeout_milliseconds(Chrono::TimestampUS{1}), 1);
+    EXPECT_EQ(timeout_milliseconds(Chrono::TimestampUS{1000}), 1);
+    EXPECT_EQ(timeout_milliseconds(Chrono::TimestampUS{1001}), 2);
+    EXPECT_EQ(timeout_milliseconds(Chrono::TimestampUS::max()), 0x7FFFFFFF);
+}
+
+TEST(WebSocketParts, secure_random_bytes_differ)
+{
+    uint8_t a[16] = {};
+    uint8_t b[16] = {};
+    ASSERT_TRUE(P::secure_random(a, sizeof(a)));
+    ASSERT_TRUE(P::secure_random(b, sizeof(b)));
+    EXPECT_NE(std::vector<uint8_t>(a, a + 16), std::vector<uint8_t>(b, b + 16));
+}
+
+#if DUCTA_NETWORK_WEBSOCKET
+// The node tests need WebSocket in the Receiver and Sender nodes; the parts above do not
 
 // ---------- Server ----------
 
@@ -666,6 +746,7 @@ TEST_F(WebSocketNodes, server_receives_a_large_message)
     Connector connector{peer, port};
     std::string head;
     int phase = 0;
+    std::thread writer; // joined before the test can leave
     Driver driver{[&](int) {
         if (phase == 0 && connector.step())
         {
@@ -678,12 +759,16 @@ TEST_F(WebSocketNodes, server_receives_a_large_message)
         }
         if (phase == 1 && peer.take_head(head))
         {
-            std::thread([&peer, &large]() { peer.send_frame(P::WSOpcode::Binary, large, true); }).detach();
+            writer = std::thread([&peer, &large]() { peer.send_frame(P::WSOpcode::Binary, large, true); });
             phase = 2;
         }
         return !sink_items.empty();
     }};
     EXPECT_EQ(engine.run(driver), EXIT_SUCCESS);
+    if (writer.joinable())
+    {
+        writer.join();
+    }
     ASSERT_EQ(sink_items.size(), 1u);
     EXPECT_EQ(sink_items[0], large);
 }
@@ -829,3 +914,471 @@ TEST_F(WebSocketNodes, client_node_talks_to_server_node)
         EXPECT_EQ(item[0], 0xCD);
     }
 }
+
+
+// ---------- Review fixes ----------
+
+namespace {
+
+struct Session
+{
+    std::string head;
+    std::vector<Frame> frames;
+    bool closed = false;
+};
+
+/* A client by hand: sends the request, then after the answer the frames of `after`, and reads
+ * until the server closes or `stop` is true */
+Session server_session(uint16_t port, std::string const& receiver_config, std::string const& request_text,
+                       std::function<void(Peer&)> after = {},
+                       std::function<bool(Session const&)> stop = {}, int max_frames = 1500)
+{
+    FakeClock clock;
+    DuctaEngine<> engine{clock};
+    EXPECT_TRUE(configure(engine, pipeline(receiver_config)));
+
+    Session session;
+    Peer peer;
+    Connector connector{peer, port};
+    int phase = 0;
+    Driver driver{[&](int) {
+        if (phase == 0 && connector.step())
+        {
+            peer.write(bytes_of(request_text));
+            phase = 1;
+        }
+        if (phase >= 1 && peer.socket.is_open())
+        {
+            session.closed = !peer.pump() || session.closed;
+        }
+        if (phase == 1 && peer.take_head(session.head))
+        {
+            if (after && session.head.find(" 101 ") != std::string::npos)
+            {
+                after(peer);
+            }
+            phase = 2;
+        }
+        Frame frame;
+        while (phase == 2 && peer.take_frame(frame))
+        {
+            session.frames.push_back(frame);
+        }
+        return session.closed || (stop && stop(session));
+    }};
+    driver.max_frames = max_frames;
+    EXPECT_EQ(engine.run(driver), EXIT_SUCCESS);
+    return session;
+}
+
+std::string server_config(uint16_t port, std::string const& extra = "")
+{
+    return R"({ "protocol": "ws", "local_port": )" + std::to_string(port) + extra + " }";
+}
+
+/* Status of the close frame of the server; 0 if none */
+int close_status(Session const& session)
+{
+    for (Frame const& frame : session.frames)
+    {
+        if (frame.opcode == 0x8 && frame.payload.size() >= 2)
+        {
+            return (frame.payload[0] << 8) | frame.payload[1];
+        }
+    }
+    return 0;
+}
+
+std::string status_line(Session const& session)
+{
+    return std::string(P::http_first_line(ducta::StringView{session.head.data(), session.head.size()}).data(),
+                       P::http_first_line(ducta::StringView{session.head.data(), session.head.size()}).size());
+}
+
+std::string const kKey = "dGhlIHNhbXBsZSBub25jZQ==";
+
+} // namespace
+
+TEST_F(WebSocketNodes, server_refuses_requests_that_are_not_correct_upgrades)
+{
+    struct Case
+    {
+        std::string request;
+        std::string status;
+    };
+    std::string const base_headers = "Upgrade: websocket\r\nConnection: Upgrade\r\n";
+    std::vector<Case> const cases{
+        {"GET / HTTP/1.0\r\nHost: x\r\n" + base_headers + "Sec-WebSocket-Key: " + kKey +
+             "\r\nSec-WebSocket-Version: 13\r\n\r\n",
+         "HTTP/1.1 400 Bad Request"},
+        {"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nSec-WebSocket-Key: " + kKey +
+             "\r\nSec-WebSocket-Version: 13\r\n\r\n",
+         "HTTP/1.1 400 Bad Request"}, // no Connection: Upgrade
+        {"GET / HTTP/1.1\r\n" + base_headers + "Sec-WebSocket-Key: " + kKey + "\r\nSec-WebSocket-Version: 13\r\n\r\n",
+         "HTTP/1.1 400 Bad Request"}, // no Host
+        {"GET / HTTP/1.1\r\nHost: x\r\n" + base_headers +
+             "Sec-WebSocket-Key: 123456789012345678901234\r\nSec-WebSocket-Version: 13\r\n\r\n",
+         "HTTP/1.1 400 Bad Request"}, // a key that is not 16 bytes
+        {"GET / HTTP/1.1\r\nHost: x\r\n" + base_headers + "Sec-WebSocket-Key: " + kKey +
+             "\r\nSec-WebSocket-Version: 8\r\n\r\n",
+         "HTTP/1.1 426 Upgrade Required"},
+    };
+    for (Case const& c : cases)
+    {
+        uint16_t const port = free_tcp_port();
+        Session const session = server_session(port, server_config(port), c.request);
+        EXPECT_EQ(status_line(session), c.status) << c.request;
+        EXPECT_TRUE(session.closed) << c.request;
+        if (c.status.find("426") != std::string::npos)
+        {
+            EXPECT_EQ(header_value(session.head, "Sec-WebSocket-Version"), "13");
+        }
+    }
+}
+
+TEST_F(WebSocketNodes, server_selects_a_subprotocol_only_with_the_same_case)
+{
+    uint16_t const port = free_tcp_port();
+    Session const session = server_session(
+        port, server_config(port, R"(, "subprotocol": "foxglove.websocket.v1")"),
+        request(kKey, "Sec-WebSocket-Protocol: FOXGLOVE.websocket.v1\r\n"), {},
+        [](Session const& s) { return !s.head.empty(); });
+    EXPECT_EQ(status_line(session), "HTTP/1.1 101 Switching Protocols");
+    EXPECT_EQ(header_value(session.head, "Sec-WebSocket-Protocol"), "");
+}
+
+TEST_F(WebSocketNodes, server_checks_text_utf8_across_fragments)
+{
+    uint16_t const port = free_tcp_port();
+    /* "п" (D0 BF) split between two fragments is valid; C3 28 is not */
+    Session const session = server_session(
+        port, server_config(port), request(kKey),
+        [](Peer& peer) {
+            peer.send_frame(P::WSOpcode::Text, {'a', 0xD0}, true, false);
+            peer.send_frame(P::WSOpcode::Continuation, {0xBF}, true, true);
+            peer.send_frame(P::WSOpcode::Text, {0xC3, 0x28}, true);
+        });
+    EXPECT_EQ(close_status(session), 1007);
+    ASSERT_EQ(sink_items.size(), 1u);
+    EXPECT_EQ(sink_items[0], (Bytes{'a', 0xD0, 0xBF}));
+}
+
+TEST_F(WebSocketNodes, server_checks_close_frames)
+{
+    struct Case
+    {
+        Bytes payload;
+        int answer;
+    };
+    std::vector<Case> const cases{
+        {{0x03}, 1002},                   // one byte
+        {{0x03, 0xED}, 1002},             // 1005 must not be on the wire
+        {{0x03, 0xE8, 0xC3, 0x28}, 1007}, // a reason that is not UTF-8
+        {{0x0B, 0xB8, 'o', 'k'}, 3000},   // a correct status is echoed
+        {{}, 1000},
+    };
+    for (Case const& c : cases)
+    {
+        uint16_t const port = free_tcp_port();
+        Session const session = server_session(port, server_config(port), request(kKey), [&c](Peer& peer) {
+            peer.send_frame(P::WSOpcode::Close, c.payload, true);
+        });
+        EXPECT_EQ(close_status(session), c.answer);
+        EXPECT_TRUE(session.closed);
+    }
+}
+
+TEST_F(WebSocketNodes, server_closes_on_a_length_that_is_not_the_shortest)
+{
+    uint16_t const port = free_tcp_port();
+    Session const session = server_session(port, server_config(port), request(kKey), [](Peer& peer) {
+        /* 1 byte in the 16-bit form, masked */
+        peer.write(Bytes{0x82, 0xFE, 0x00, 0x01, 1, 2, 3, 4, 0x55});
+    });
+    EXPECT_EQ(close_status(session), 1002);
+    EXPECT_TRUE(sink_items.empty());
+}
+
+TEST_F(WebSocketNodes, server_delivers_the_messages_that_came_before_the_tcp_end)
+{
+    uint16_t const port = free_tcp_port();
+    Session const session = server_session(
+        port, server_config(port), request(kKey),
+        [](Peer& peer) {
+            peer.send_frame(P::WSOpcode::Binary, {1}, true);
+            peer.send_frame(P::WSOpcode::Binary, {2}, true);
+            peer.send_frame(P::WSOpcode::Binary, {3}, true);
+            peer.socket.close(); // no close frame: only the TCP end
+        },
+        [](Session const&) { return sink_items.size() >= 3; }, 500);
+    ASSERT_EQ(sink_items.size(), 3u);
+    EXPECT_EQ(sink_items[2], Bytes{3});
+}
+
+TEST_F(WebSocketNodes, server_parses_many_small_fragments_quickly)
+{
+    uint16_t const port = free_tcp_port();
+    size_t const count = 20000;
+    Bytes stream;
+    for (size_t i = 0; i < count; ++i)
+    {
+        bool const first = i == 0;
+        bool const last = i + 1 == count;
+        stream.insert(stream.end(), {static_cast<uint8_t>((last ? 0x80 : 0x00) | (first ? 0x2 : 0x0)), 0x80,
+                                     0, 0, 0, 0}); // empty masked fragments
+    }
+    std::thread writer;
+    auto const start = std::chrono::steady_clock::now();
+    Session const session = server_session(
+        port, server_config(port), request(kKey),
+        [&](Peer& peer) { writer = std::thread([&peer, &stream]() { peer.write(stream); }); },
+        [](Session const&) { return !sink_items.empty(); }, 3000);
+    if (writer.joinable())
+    {
+        writer.join();
+    }
+    auto const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    ASSERT_EQ(sink_items.size(), 1u);
+    EXPECT_TRUE(sink_items[0].empty());
+    EXPECT_LT(seconds, 5.0);
+}
+
+TEST_F(WebSocketNodes, server_closes_a_connection_without_a_handshake)
+{
+    /* An idle TCP connection must not keep a place: after the timeout a real client gets in */
+    uint16_t const port = free_tcp_port();
+    FakeClock clock;
+    DuctaEngine<> engine{clock};
+    ASSERT_TRUE(configure(engine, pipeline(server_config(port))));
+
+    std::vector<Peer> idle(DUCTA_MAX_WS_CLIENTS);
+    std::vector<Connector> idle_connectors;
+    for (Peer& peer : idle)
+    {
+        idle_connectors.push_back(Connector{peer, port});
+    }
+    Peer client;
+    Connector connector{client, port};
+    std::string head;
+    bool idle_closed = false;
+    int phase = 0;
+    auto const start = std::chrono::steady_clock::now();
+    Driver driver{[&](int) {
+        bool all = true;
+        for (Connector& c : idle_connectors)
+        {
+            all = c.step() && all;
+        }
+        if (phase == 0 && all)
+        {
+            phase = 1;
+        }
+        if (phase == 1 && connector.step())
+        {
+            client.write(bytes_of(request(kKey)));
+            phase = 2;
+        }
+        if (phase >= 1)
+        {
+            for (Peer& peer : idle)
+            {
+                idle_closed = !peer.pump() || idle_closed;
+            }
+        }
+        if (phase == 2)
+        {
+            client.pump();
+            client.take_head(head);
+        }
+        return !head.empty();
+    }};
+    EXPECT_EQ(engine.run(driver), EXIT_SUCCESS);
+    auto const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_TRUE(idle_closed);
+    EXPECT_EQ(status_line(Session{head, {}, false}), "HTTP/1.1 101 Switching Protocols");
+    EXPECT_GE(seconds, DUCTA_WS_HANDSHAKE_TIMEOUT_MS / 1000.0 * 0.9);
+}
+
+#if DUCTA_MAX_WS_CLIENTS >= 2
+TEST_F(WebSocketNodes, a_busy_client_does_not_starve_the_others)
+{
+    uint16_t const port = free_tcp_port();
+    FakeClock clock;
+    DuctaEngine<> engine{clock};
+    ASSERT_TRUE(configure(engine, pipeline(server_config(port))));
+
+    Peer busy;
+    Peer quiet;
+    Connector busy_connector{busy, port};
+    Connector quiet_connector{quiet, port};
+    std::string busy_head;
+    std::string quiet_head;
+    int phase = 0;
+    Driver driver{[&](int) {
+        if (phase == 0 && busy_connector.step() && quiet_connector.step())
+        {
+            busy.write(bytes_of(request(kKey)));
+            quiet.write(bytes_of(request(kKey)));
+            phase = 1;
+        }
+        if (phase >= 1)
+        {
+            busy.pump();
+            quiet.pump();
+        }
+        if (phase == 1 && busy.take_head(busy_head) + quiet.take_head(quiet_head) >= 0 && !busy_head.empty() &&
+            !quiet_head.empty())
+        {
+            for (int i = 0; i < 20 * DUCTA_MAX_RECEIVED_PER_FRAME; ++i)
+            {
+                busy.send_frame(P::WSOpcode::Binary, {0xB0}, true);
+            }
+            quiet.send_frame(P::WSOpcode::Binary, {0x0A}, true);
+            phase = 2;
+        }
+        for (Bytes const& item : sink_items)
+        {
+            if (item == Bytes{0x0A})
+            {
+                return true;
+            }
+        }
+        return false;
+    }};
+    EXPECT_EQ(engine.run(driver), EXIT_SUCCESS);
+
+    size_t position = sink_items.size();
+    for (size_t i = 0; i < sink_items.size(); ++i)
+    {
+        if (sink_items[i] == Bytes{0x0A})
+        {
+            position = i;
+        }
+    }
+    ASSERT_LT(position, sink_items.size());
+    EXPECT_LT(position, static_cast<size_t>(3 * DUCTA_MAX_RECEIVED_PER_FRAME));
+}
+#endif
+
+TEST_F(WebSocketNodes, client_checks_the_answer_of_the_server)
+{
+    struct Case
+    {
+        std::string status;
+        std::string extra;
+    };
+    std::vector<Case> const cases{
+        {"HTTP/1.1 1010 Invalid", ""},
+        {"HTTP/1.1 101 Switching Protocols", "Sec-WebSocket-Protocol: other\r\n"},    // not asked for
+        {"HTTP/1.1 101 Switching Protocols", "Sec-WebSocket-Extensions: deflate\r\n"}, // not asked for
+        {"HTTP/1.1 101 Switching Protocols", "@no-connection"},
+    };
+    for (Case const& c : cases)
+    {
+        TCPSocket server;
+        ASSERT_TRUE(server.listen(loopback(0)));
+        uint16_t const port = server.local_address()->port();
+        sink_items.clear();
+        source_count = 0;
+
+        FakeClock clock;
+        DuctaEngine<> engine{clock};
+        ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "host": "127.0.0.1", "port": )" +
+                                               std::to_string(port) + R"(, "retry_frames": 1 })")));
+        int requests = 0;
+        Peer peer;
+        bool active = false;
+        Driver driver{[&](int) {
+            if (!active)
+            {
+                auto accepted = server.accept(peer.socket);
+                active = accepted && *accepted;
+                peer.rx.clear();
+            }
+            if (active)
+            {
+                bool const open = peer.pump();
+                std::string head;
+                if (peer.take_head(head))
+                {
+                    ++requests;
+                    std::string const key = header_value(head, "Sec-WebSocket-Key");
+                    P::WSKeyText const accept = P::ws_accept_key(ducta::StringView{key.data(), key.size()});
+                    bool const no_connection = c.extra == "@no-connection";
+                    peer.write(bytes_of(c.status + "\r\nUpgrade: websocket\r\n" +
+                                        (no_connection ? "" : "Connection: Upgrade\r\n") +
+                                        "Sec-WebSocket-Accept: " + std::string(accept.data(), accept.size()) +
+                                        "\r\n" + (no_connection ? "" : c.extra) + "\r\n"));
+                    peer.send_frame(P::WSOpcode::Binary, {1}, false);
+                }
+                if (!open)
+                {
+                    peer.socket.close();
+                    active = false;
+                }
+            }
+            return requests >= 2;
+        }};
+        EXPECT_EQ(engine.run(driver), EXIT_SUCCESS);
+        EXPECT_GE(requests, 2) << c.status << " " << c.extra;
+        EXPECT_TRUE(sink_items.empty()) << c.status << " " << c.extra;
+    }
+}
+
+TEST_F(WebSocketNodes, client_masks_differ)
+{
+    TCPSocket server;
+    ASSERT_TRUE(server.listen(loopback(0)));
+    uint16_t const port = server.local_address()->port();
+    source_count = 100000;
+
+    FakeClock clock;
+    DuctaEngine<> engine{clock};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "host": "127.0.0.1", "port": )" +
+                                           std::to_string(port) + " }")));
+    Peer peer;
+    int phase = 0;
+    std::vector<Bytes> masks;
+    Driver driver{[&](int) {
+        if (phase == 0)
+        {
+            auto accepted = server.accept(peer.socket);
+            phase = accepted && *accepted ? 1 : 0;
+        }
+        if (phase >= 1)
+        {
+            peer.pump();
+        }
+        std::string head;
+        if (phase == 1 && peer.take_head(head))
+        {
+            std::string const key = header_value(head, "Sec-WebSocket-Key");
+            EXPECT_TRUE(P::ws_key_valid(ducta::StringView{key.data(), key.size()}));
+            P::WSKeyText const accept = P::ws_accept_key(ducta::StringView{key.data(), key.size()});
+            peer.write(bytes_of("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                "Sec-WebSocket-Accept: " +
+                                std::string(accept.data(), accept.size()) + "\r\n\r\n"));
+            phase = 2;
+        }
+        while (phase == 2 && peer.rx.size() >= 6)
+        {
+            P::WSFrameHeader header;
+            if (P::ws_parse_header(Span<uint8_t const>{peer.rx.data(), peer.rx.size()}, header) !=
+                    P::WSParse::Complete ||
+                peer.rx.size() < header.header_size + header.payload_size)
+            {
+                break;
+            }
+            masks.emplace_back(header.mask, header.mask + 4);
+            peer.rx.erase(peer.rx.begin(),
+                          peer.rx.begin() + static_cast<long>(header.header_size + header.payload_size));
+        }
+        return masks.size() >= 50;
+    }};
+    EXPECT_EQ(engine.run(driver), EXIT_SUCCESS);
+    ASSERT_GE(masks.size(), 50u);
+    std::sort(masks.begin(), masks.end());
+    EXPECT_GE(std::unique(masks.begin(), masks.end()) - masks.begin(), 48); // random 32-bit masks
+}
+
+#endif // DUCTA_NETWORK_WEBSOCKET

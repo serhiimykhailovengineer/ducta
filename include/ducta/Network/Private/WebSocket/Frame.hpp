@@ -42,7 +42,7 @@ enum class WSParse
 {
     Incomplete, // more bytes are necessary
     Complete,
-    Invalid // reserved bits set or a length that is not allowed
+    Invalid // reserved bits set, or a length that is not allowed or not in its shortest form
 };
 
 inline WSParse ws_parse_header(Span<uint8_t const> bytes, WSFrameHeader& header) noexcept
@@ -69,6 +69,10 @@ inline WSParse ws_parse_header(Span<uint8_t const> bytes, WSFrameHeader& header)
             return WSParse::Incomplete;
         }
         size = (uint64_t{bytes[2]} << 8) | bytes[3];
+        if (size < 126)
+        {
+            return WSParse::Invalid; // not the shortest form (RFC 6455, 5.2)
+        }
         position = 4;
     }
     else if (size == 127)
@@ -82,9 +86,9 @@ inline WSParse ws_parse_header(Span<uint8_t const> bytes, WSFrameHeader& header)
         {
             size = (size << 8) | bytes[2 + i];
         }
-        if ((size >> 63) != 0)
+        if ((size >> 63) != 0 || size <= 0xFFFFu)
         {
-            return WSParse::Invalid;
+            return WSParse::Invalid; // the most significant bit, or not the shortest form
         }
         position = 10;
     }

@@ -13,7 +13,7 @@
 #include "ducta/Core/Types/Span.hpp"
 #include "ducta/Core/Types/StringView.hpp"
 
-#include "ducta/Network/Private/WebSocket/Sha1.hpp"
+#include "ducta/Network/Private/WebSocket/SHA1.hpp"
 
 namespace ducta {
 namespace Network {
@@ -31,43 +31,60 @@ inline StringView text_of(WSKeyText const& key) noexcept
 inline WSKeyText ws_accept_key(StringView key) noexcept
 {
     static char const guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    Sha1 sha1;
+    SHA1 sha1;
     sha1.update(Span<uint8_t const>{reinterpret_cast<uint8_t const*>(key.data()), key.size()});
     sha1.update(Span<uint8_t const>{reinterpret_cast<uint8_t const*>(guid), sizeof(guid) - 1});
-    Sha1::Digest const digest = sha1.finish();
+    SHA1::Digest const digest = sha1.finish();
 
     WSKeyText text{};
     base64_encode(Span<uint8_t const>{digest.data(), digest.size()}, text.data());
     return text;
 }
 
-/* Base64 of 16 random bytes (4 values of xorshift32) */
-inline WSKeyText ws_client_key(uint32_t& random) noexcept
+/* Sec-WebSocket-Key of 16 random bytes (24 characters; the rest of the text is zero) */
+inline WSKeyText ws_client_key(uint8_t const (&random)[16]) noexcept
 {
-    uint8_t bytes[16];
-    for (size_t i = 0; i < 4; ++i)
-    {
-        random ^= random << 13;
-        random ^= random >> 17;
-        random ^= random << 5;
-        bytes[4 * i + 0] = static_cast<uint8_t>(random >> 24);
-        bytes[4 * i + 1] = static_cast<uint8_t>(random >> 16);
-        bytes[4 * i + 2] = static_cast<uint8_t>(random >> 8);
-        bytes[4 * i + 3] = static_cast<uint8_t>(random);
-    }
     WSKeyText text{};
     char encoded[24];
-    base64_encode(Span<uint8_t const>{bytes, sizeof(bytes)}, encoded);
+    base64_encode(Span<uint8_t const>{random, 16}, encoded);
     for (size_t i = 0; i < 24; ++i)
     {
         text[i] = encoded[i];
     }
-    /* A key has 24 characters; the rest is not used */
     for (size_t i = 24; i < text.size(); ++i)
     {
         text[i] = 0;
     }
     return text;
+}
+
+/* true if the key is Base64 of exactly 16 bytes (RFC 6455, 4.1) */
+inline bool ws_key_valid(StringView key) noexcept
+{
+    if (key.size() != 24 || key[22] != '=' || key[23] != '=')
+    {
+        return false;
+    }
+    auto is_base64 = [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
+    };
+    for (size_t i = 0; i < 22; ++i)
+    {
+        if (!is_base64(key[i]))
+        {
+            return false;
+        }
+    }
+    /* The last character carries 2 bits of data: its 4 low bits must be zero */
+    static char const ending[] = "AQgw";
+    for (char const c : StringView{ending})
+    {
+        if (key[21] == c)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 inline char ascii_lower(char c) noexcept
@@ -149,14 +166,18 @@ inline StringView http_header(StringView head, StringView name) noexcept
     return {};
 }
 
-/* true if a comma-separated list (header value) has the token (without case) */
-inline bool http_list_has(StringView list, StringView token) noexcept
+/*
+ * @brief true if a comma-separated list (header value) has the token
+ * @param exact true: the case must be the same (subprotocols); false: case is ignored (Upgrade,
+ *        Connection)
+ */
+inline bool http_list_has(StringView list, StringView token, bool exact = false) noexcept
 {
     while (!list.empty())
     {
         size_t const comma = list.find(',');
         StringView const item = trim(comma == StringView::npos ? list : list.substr(0, comma));
-        if (equal_no_case(item, token))
+        if (exact ? item == token : equal_no_case(item, token))
         {
             return true;
         }

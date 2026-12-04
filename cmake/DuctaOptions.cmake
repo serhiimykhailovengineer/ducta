@@ -79,6 +79,9 @@ ducta_capacity_option(DUCTA_MAX_DATAGRAM_BYTES "Bytes of one received UDP datagr
 ducta_capacity_option(DUCTA_TCP_BUFFER_BYTES "Bytes that a TCP socket of a Receiver or Sender keeps to send")
 ducta_capacity_option(DUCTA_RECEIVE_BUFFER_BYTES "Bytes that a Receiver gets in one frame (embedded backend)")
 ducta_capacity_option(DUCTA_MAX_RECEIVED_PER_FRAME "Items (datagrams) that a Receiver gets in one frame")
+ducta_capacity_option(DUCTA_NETWORK_WEBSOCKET "1: Receiver and Sender can use WebSocket; 0: they cannot and are smaller")
+ducta_capacity_option(DUCTA_WS_BUFFER_BYTES "Bytes of each buffer of one WebSocket connection (embedded backend)")
+ducta_capacity_option(DUCTA_MAX_WS_CLIENTS "Clients of a WebSocket server at the same time")
 
 # Compile definitions of the options, added to ducta::ducta
 set(DUCTA_OPTION_DEFINITIONS)

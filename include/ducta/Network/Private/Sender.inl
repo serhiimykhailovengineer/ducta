@@ -35,6 +35,8 @@ inline Expected<void, Error> Sender::init()
     settings.port = m_config.port;
     settings.local_port = m_config.local_port;
     settings.retry_frames = m_config.retry_frames;
+    settings.path = StringView{m_config.path.data(), m_config.path.size()};
+    settings.subprotocol = StringView{m_config.subprotocol.data(), m_config.subprotocol.size()};
     settings.name = StringView{"Sender"};
     return Private::open_transport(m_transport, settings);
 }
@@ -68,7 +70,7 @@ inline void Sender::iterate()
         }
         return;
     }
-    target->send(send.value());
+    target->send(send.value(), m_config.format == "text" ? Link::Format::Text : Link::Format::Binary);
 }
 
 inline void Sender::release()

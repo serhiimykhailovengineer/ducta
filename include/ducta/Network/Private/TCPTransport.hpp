@@ -287,7 +287,7 @@ public:
     }
 
     /* Keep the bytes to send; the bytes that do not fit or have no connection are dropped */
-    void send(Span<uint8_t const> bytes) override
+    void send(Span<uint8_t const> bytes, Link::Format) override
     {
         if (m_endpoint.connection() == nullptr)
         {

@@ -19,6 +19,11 @@
  *   connection fails or is lost.
  * - "tcp" with local_port: listen and keep one client; when it goes away, take the next one.
  *   TCP is a stream: all bytes of the frame are one item of the list.
+ * - "ws" with host and port (and path): connect to a WebSocket server, as "tcp".
+ * - "ws" with local_port: a WebSocket server with up to DUCTA_MAX_WS_CLIENTS clients; a Sender on
+ *   the link sends each message to all clients.
+ *   Each WebSocket message (text or binary, joined if it came in fragments) is one item.
+ *   subprotocol: the client asks for it; the server accepts it if the client asks for it.
  *
  * Limits of one frame: DUCTA_MAX_RECEIVED_PER_FRAME items. With the embedded backend the items
  * have at most DUCTA_RECEIVE_BUFFER_BYTES together, and a datagram is read only if
@@ -56,7 +61,7 @@ namespace Network {
 
 struct ReceiverConfig
 {
-    /* "udp" or "tcp" */
+    /* "udp", "tcp" or "ws" (WebSocket) */
     String<DUCTA_CONFIG_MAX_STRING_LENGTH> protocol;
 
     /* Remote side (numeric address or host name): UDP destination of the link, TCP server */
@@ -66,8 +71,14 @@ struct ReceiverConfig
     /* Port that receives (UDP) or listens (TCP) */
     uint16_t local_port = 0;
 
-    /* TCP client: frames to wait before the next connection attempt */
+    /* TCP and WebSocket client: frames to wait before the next connection attempt */
     uint32_t retry_frames = 100;
+
+    /* WebSocket client: path of the request (empty: "/") */
+    String<DUCTA_CONFIG_MAX_STRING_LENGTH> path;
+
+    /* WebSocket: subprotocol that the client asks for and the server accepts (empty: none) */
+    String<DUCTA_CONFIG_MAX_STRING_LENGTH> subprotocol;
 };
 
 class Receiver
@@ -107,16 +118,20 @@ DEFINE_CONFIG(ducta::Network::ReceiverConfig,
     ("host", host),
     ("port", port),
     ("local_port", local_port),
-    ("retry_frames", retry_frames)
+    ("retry_frames", retry_frames),
+    ("path", path),
+    ("subprotocol", subprotocol)
 );
 
 DEFINE_CONFIG_RULES(ducta::Network::ReceiverConfig,
-    ("protocol", config.protocol == "udp" || config.protocol == "tcp", "must be udp or tcp"),
+    ("protocol", config.protocol == "udp" || config.protocol == "tcp" || config.protocol == "ws",
+     "must be udp, tcp or ws"),
     ("port", config.host.empty() || config.port != 0, "must not be 0 when host is set"),
     ("local_port", config.protocol != "udp" || !config.host.empty() || config.local_port != 0,
      "udp: set local_port to receive, or host and port to send first"),
-    ("local_port", config.protocol != "tcp" || config.host.empty() != (config.local_port == 0),
-     "tcp: set host and port to connect, or local_port to listen (not both)")
+    ("local_port", (config.protocol != "tcp" && config.protocol != "ws") ||
+                       config.host.empty() != (config.local_port == 0),
+     "tcp, ws: set host and port to connect, or local_port to listen (not both)")
 );
 
 DEFINE_NODE_OUTPUTS(ducta::Network::Receiver,

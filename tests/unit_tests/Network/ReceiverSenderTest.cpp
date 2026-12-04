@@ -604,10 +604,10 @@ TEST_F(NetworkNodes, receiver_config_rules)
         std::string message;
     };
     std::vector<Case> const cases{
-        {R"({ "protocol": "x", "local_port": 1 })", "must be udp or tcp"},
+        {R"({ "protocol": "x", "local_port": 1 })", "must be udp, tcp or ws"},
         {R"({ "protocol": "udp" })", "udp: set local_port"},
         {R"({ "protocol": "udp", "host": "127.0.0.1" })", "must not be 0 when host is set"},
-        {R"({ "protocol": "tcp" })", "tcp: set host and port to connect"},
+        {R"({ "protocol": "tcp" })", "tcp, ws: set host and port to connect"},
         {R"({ "protocol": "tcp", "host": "127.0.0.1", "port": 1, "local_port": 2 })", "not both"},
     };
     for (Case const& c : cases)
@@ -632,7 +632,7 @@ TEST_F(NetworkNodes, sender_config_rules)
         {R"({ "protocol": "x" })", "must be empty"},
         {R"({ "host": "127.0.0.1", "port": 1 })", "need a protocol"},
         {R"({ "protocol": "udp" })", "udp: must not be empty"},
-        {R"({ "protocol": "tcp" })", "tcp: set host and port to connect"},
+        {R"({ "protocol": "tcp" })", "tcp, ws: set host and port to connect"},
     };
     for (Case const& c : cases)
     {

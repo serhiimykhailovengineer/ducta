@@ -69,7 +69,7 @@ public:
         return {};
     }
 
-    void send(Span<uint8_t const> bytes) override
+    void send(Span<uint8_t const> bytes, Link::Format) override
     {
         Address const& to = m_destination.valid() ? m_destination : m_peer;
         if (!to.valid())

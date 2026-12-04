@@ -130,7 +130,7 @@ to nothing, their arguments are not evaluated, and the logger does nothing; crea
 under `#if DUCTA_ENABLE_LOGGING` so that they are not compiled in either. The logger is not
 thread-safe yet.
 
-### Network (UDP and TCP)
+### Network (UDP, TCP, WebSocket)
 
 The `ducta/Network` module sends and receives data of other programs. `Address` (IPv4) and
 `UDPSocket` and `TCPSocket` are classes that you can also use without a node. The socket backend comes from the
@@ -187,6 +187,30 @@ Only out (for example telemetry): `{ "type": "Sender", "config": { "protocol": "
 | `udp` | `host`, `port` (`local_port` optional) | sends to `host`:`port` and receives the replies |
 | `tcp` | `host`, `port`, `retry_frames` | connects to the server; again `retry_frames` (100) frames after a failure |
 | `tcp` | `local_port` | listens and keeps one client; takes the next one when it goes away |
+| `ws` | `host`, `port`, `path`, `retry_frames` | WebSocket client (as `tcp`, with the handshake) |
+| `ws` | `local_port` | WebSocket server with up to `DUCTA_MAX_WS_CLIENTS` clients (2, `mcu`: 1) |
+
+WebSocket (RFC 6455):
+
+- Each message is one item of `received` (a fragmented message is joined); the node answers
+  ping and close frames itself. A `Sender` on the link of a server sends each message to all
+  clients.
+- `subprotocol`: the client asks for it, and the server accepts it if the client asks for it
+  (for Foxglove / Lichtblick: `foxglove.websocket.v1`).
+- `format` of a `Sender`: `binary` (default) or `text` (the bytes must be UTF-8).
+- Each connection has two buffers of `DUCTA_WS_BUFFER_BYTES` (4096, `mcu`: 1024) with the
+  embedded backend: the longest message and the handshake of the client (a browser sends about
+  500 bytes) must fit. The standard backend grows them (at most 16 MiB).
+- With the embedded backend every `Receiver` and `Sender` has room for the largest protocol,
+  thus WebSocket makes them larger (`mcu`: about 3.5 KB and 2.8 KB). Set
+  `DUCTA_NETWORK_WEBSOCKET=0` to remove WebSocket and make them small again.
+
+```json
+"ws": { "type": "Receiver", "config": { "protocol": "ws", "local_port": 8765,
+                                        "subprotocol": "foxglove.websocket.v1" } },
+"ws_out": { "type": "Sender", "config": { "format": "text" } }
+```
+
 
 - The nodes never wait. A datagram or bytes that cannot go (no connection, no destination yet,
   full buffer) are dropped; the node logs the first drop and the pipeline continues.
@@ -197,8 +221,9 @@ Only out (for example telemetry): `{ "type": "Sender", "config": { "protocol": "
   and its bytes are valid until the next frame.
 - TCP bytes that the system cannot take at once wait in a buffer of `DUCTA_TCP_BUFFER_BYTES`
   (512, `mcu`: 128).
-- With the embedded backend and the default profile a `Receiver` is about 5 KB (two outputs and
-  the receive buffer): set `DUCTA_NODE_STORAGE_BYTES` to the size of all nodes.
+- With the embedded backend the nodes are large for the default `DUCTA_NODE_STORAGE_BYTES` (the
+  default profile: a `Receiver` is about 21 KB with WebSocket, 5 KB without): set it to the size
+  of all nodes.
 - `init()` returns an error if the host has no address or the port is not free. A host name is
   resolved in `init()` (on a microcontroller, connect the WiFi first). On the Arduino backend
   `TCPSocket::connect()` waits until the connection is ready or has failed.

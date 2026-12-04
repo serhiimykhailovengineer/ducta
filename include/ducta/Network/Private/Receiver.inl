@@ -26,6 +26,8 @@ inline Expected<void, Error> Receiver::init()
     settings.port = m_config.port;
     settings.local_port = m_config.local_port;
     settings.retry_frames = m_config.retry_frames;
+    settings.path = StringView{m_config.path.data(), m_config.path.size()};
+    settings.subprotocol = StringView{m_config.subprotocol.data(), m_config.subprotocol.size()};
     settings.name = StringView{"Receiver"};
     return Private::open_transport(m_transport, settings);
 }

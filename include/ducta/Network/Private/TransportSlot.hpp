@@ -23,6 +23,9 @@
 #include "ducta/Network/Private/TCPTransport.hpp"
 #include "ducta/Network/Private/Transport.hpp"
 #include "ducta/Network/Private/UDPTransport.hpp"
+#if DUCTA_NETWORK_WEBSOCKET
+#include "ducta/Network/Private/WebSocket/WSTransport.hpp"
+#endif
 
 namespace ducta {
 namespace Network {
@@ -51,7 +54,12 @@ struct LargestOf<Type, Rest...>
 
 class TransportSlot
 {
+#if DUCTA_NETWORK_WEBSOCKET
+    using Largest = LargestOf<UDPTransport, TCPClientTransport, TCPServerTransport, WSClientTransport,
+                              WSServerTransport>;
+#else
     using Largest = LargestOf<UDPTransport, TCPClientTransport, TCPServerTransport>;
+#endif
 
 public:
     TransportSlot() = default;
@@ -96,12 +104,14 @@ private:
 /* What the configuration of a node selects */
 struct TransportSettings
 {
-    StringView protocol; // "udp" or "tcp"
-    StringView host;     // destination (UDP) or server (TCP); empty: none
+    StringView protocol; // "udp", "tcp" or "ws"
+    StringView host;     // destination (UDP) or server (TCP, WebSocket); empty: none
     uint16_t port = 0;
     uint16_t local_port = 0;
     uint32_t retry_frames = 0;
-    StringView name; // for the log
+    StringView path;        // WebSocket client
+    StringView subprotocol; // WebSocket
+    StringView name;        // for the log
 };
 
 /*
@@ -109,7 +119,8 @@ struct TransportSettings
  *
  * - udp: bind local_port; send to host:port, or to the sender of the last datagram;
  * - tcp with host: connect to host:port (in the next frames);
- * - tcp without host: listen on local_port.
+ * - tcp without host: listen on local_port;
+ * - ws: as tcp, with the WebSocket handshake and messages.
  */
 inline Expected<void, Error> open_transport(TransportSlot& slot, TransportSettings const& settings)
 {
@@ -154,7 +165,26 @@ inline Expected<void, Error> open_transport(TransportSlot& slot, TransportSettin
         return ready;
     }
 
-    return Unexpected<Error>{make_error("the protocol is not udp or tcp")};
+    if (settings.protocol == StringView{"ws"})
+    {
+#if DUCTA_NETWORK_WEBSOCKET
+        WSSettings ws;
+        ws.path = settings.path;
+        ws.host = settings.host;
+        ws.port = settings.port;
+        ws.subprotocol = settings.subprotocol;
+        ws.name = settings.name;
+        if (!settings.host.empty())
+        {
+            return slot.emplace<WSClientTransport>().open(ws, settings.retry_frames);
+        }
+        return slot.emplace<WSServerTransport>().open(settings.local_port, ws);
+#else
+        return Unexpected<Error>{make_error("WebSocket is switched off (DUCTA_NETWORK_WEBSOCKET is 0)")};
+#endif
+    }
+
+    return Unexpected<Error>{make_error("the protocol is not udp, tcp or ws")};
 }
 
 } // namespace Private

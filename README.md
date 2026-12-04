@@ -179,6 +179,164 @@ the standard backend has no limit.
 A node gets the start time of the frame if it has `iterate(Chrono::TimestampUS)` instead of
 `iterate()`; it is the same for every node of the frame.
 
+### Network (UDP, TCP, WebSocket)
+
+The `ducta/Network` module sends and receives data of other programs. `Address` (IPv4) and
+`UDPSocket` and `TCPSocket` are classes that you can also use without a node. The socket backend comes from the
+platform:
+
+| Platform | Backend |
+|---|---|
+| Linux, macOS | BSD sockets |
+| ESP32 (ESP-IDF, Arduino) | BSD sockets (lwIP) |
+| Windows | Winsock 2 (CMake and Conan link `ws2_32`, and `bcrypt` for the WebSocket masks) |
+| ESP8266 (Arduino) | `WiFiUDP`, `WiFiClient`, `WiFiServer` |
+
+To select the backend yourself, define `DUCTA_NETWORK_BACKEND` as `DUCTA_NETWORK_BACKEND_BSD`,
+`DUCTA_NETWORK_BACKEND_WINSOCK` or `DUCTA_NETWORK_BACKEND_ARDUINO` (for example the Arduino
+backend on an ESP32).
+
+Two nodes move raw bytes; they do not know what the bytes are. Put `Receiver` at the start of
+the frame and `Sender` at the end:
+
+- `Receiver` opens a socket. Its output `received` is the list of the bytes that came in the
+  frame (`Span<Span<uint8_t const> const>`): one item for each UDP datagram, one item for all TCP
+  bytes of the frame. Its output `link` gives the socket to a `Sender`.
+- `Sender` sends each new value of its input `send` (`Span<uint8_t const>`) over the socket of
+  its input `link`. With a `protocol` in its configuration it opens its own socket instead.
+
+One socket in both directions (the usual case, for example MAVLink with ArduPilot SITL):
+
+```cpp
+#include "ducta/Network/Receiver.hpp"
+#include "ducta/Network/Sender.hpp"
+
+DECLARE_NODE(Receiver, ducta::Network::Receiver);
+DECLARE_NODE(Sender, ducta::Network::Sender);
+```
+
+```json
+"nodes": {
+  "in":  { "type": "Receiver", "config": { "protocol": "tcp", "host": "127.0.0.1", "port": 5760 } },
+  "out": { "type": "Sender" }
+},
+"pipeline": {
+  "order": ["in", "decoder", "encoder", "out"],
+  "connections": [ { "in.received": "decoder.bytes" }, { "encoder.bytes": "out.send" },
+                   { "in.link": "out.link" } ]
+}
+```
+
+Only out (for example telemetry): `{ "type": "Sender", "config": { "protocol": "udp", "host":
+"192.168.1.20", "port": 14555 } }`.
+
+| `protocol` | Configuration | The socket |
+|---|---|---|
+| `udp` | `local_port` | receives on the port; `link` sends to the sender of the last datagram |
+| `udp` | `host`, `port` (`local_port` optional) | sends to `host`:`port` and receives the replies |
+| `tcp` | `host`, `port`, `retry_frames` | connects to the server; again `retry_frames` (100) frames after a failure |
+| `tcp` | `local_port` | listens and keeps one client; takes the next one when it goes away |
+| `ws` | `host`, `port`, `path`, `retry_frames` | WebSocket client (as `tcp`, with the handshake) |
+| `ws` | `local_port` | WebSocket server with up to `DUCTA_MAX_WS_CLIENTS` clients (2, `mcu`: 1) |
+
+WebSocket (RFC 6455):
+
+- Each message is one item of `received` (a fragmented message is joined); the node answers
+  ping and close frames itself. A `Sender` on the link of a server sends each message to all
+  clients.
+- `subprotocol`: the client asks for it, and the server accepts it if the client asks for it
+  (for Foxglove / Lichtblick: `foxglove.websocket.v1`).
+- `format` of a `Sender`: `binary` (default) or `text` (the bytes must be UTF-8).
+- The nodes follow RFC 6455 strictly: a server answers 400 (or 426 for another version) to a
+  request that is not a correct upgrade, a client closes on an answer that is not exactly 101 or
+  selects what it did not ask for, frames with a length that is not in its shortest form close
+  with 1002, and text messages and close reasons that are not UTF-8 close with 1007.
+- A client must finish the opening handshake in `DUCTA_WS_HANDSHAKE_TIMEOUT_MS` (5000); else the
+  server closes the connection, so that idle connections cannot keep its places.
+- The masks of client frames and the handshake key come from the secure random source of the
+  platform (`BCryptGenRandom`, `arc4random_buf`, `getrandom`, `esp_fill_random`,
+  `os_get_random`).
+- Each connection has two buffers of `DUCTA_WS_BUFFER_BYTES` (4096, `mcu`: 1024) with the
+  embedded backend: the longest message and the handshake of the client (a browser sends about
+  500 bytes) must fit. The standard backend grows them (at most 16 MiB).
+- With the embedded backend every `Receiver` and `Sender` has room for the largest protocol,
+  thus WebSocket makes them larger (`mcu`: about 3.5 KB and 2.8 KB). Set
+  `DUCTA_NETWORK_WEBSOCKET=0` (CMake option, or in `ducta_config.hpp`) to remove WebSocket and
+  make them small again.
+
+```json
+"ws": { "type": "Receiver", "config": { "protocol": "ws", "local_port": 8765,
+                                        "subprotocol": "foxglove.websocket.v1" } },
+"ws_out": { "type": "Sender", "config": { "format": "text" } }
+```
+
+
+- The nodes never wait. A datagram or bytes that cannot go (no connection, no destination yet,
+  full buffer) are dropped; the node logs the first drop and the pipeline continues.
+- Limits of one frame of `Receiver`: `DUCTA_MAX_RECEIVED_PER_FRAME` items (16, `mcu`: 4). With the
+  embedded backend the items have at most `DUCTA_RECEIVE_BUFFER_BYTES` together (2048, `mcu`:
+  512), and a datagram is read only if `DUCTA_MAX_DATAGRAM_BYTES` are free (1472, `mcu`: 256; a
+  longer datagram is cut). The rest stays in the system and comes in the next frames. The list
+  and its bytes are valid until the next frame.
+- TCP bytes that the system cannot take at once wait in a buffer of `DUCTA_TCP_BUFFER_BYTES`
+  (512, `mcu`: 128).
+- With the embedded backend the nodes are large for the default `DUCTA_NODE_STORAGE_BYTES` (the
+  default profile: a `Receiver` is about 21 KB with WebSocket, 5 KB without): set it to the size
+  of all nodes.
+- `init()` returns an error if the host has no address or the port is not free. A host name is
+  resolved in `init()` (on a microcontroller, connect the WiFi first). On the Arduino backend
+  `TCPSocket::connect()` waits until the connection is ready or has failed.
+
+### Serialization (CDR)
+
+`ducta/Serialization/` turns node outputs into messages that transport nodes (an MCAP file,
+UDP, serial, ...) send or store. Values are encoded in CDR (XCDR1, little endian, the encoding of
+ROS 2 messages) with a ROS 2 `.msg` schema, which tools such as Lichtblick and Foxglove decode.
+A type becomes serializable with a `Serializer<T>` specialization:
+
+```cpp
+#include "ducta/Serialization/SerializerNode.hpp"
+
+template <>
+struct ducta::Serialization::Serializer<Messages::Channels>
+{
+    static StringView name()
+    {
+        return "autopilot/msg/Channels";
+    }
+    static StringView schema()
+    {
+        return "float32 aileron\nfloat32 elevator\nfloat32 throttle\nfloat32 rudder\nfloat32[8] aux\n";
+    }
+    static void serialize(CdrWriter& writer, Messages::Channels const& value)
+    {
+        writer.write(value.aileron);
+        writer.write(value.elevator);
+        writer.write(value.throttle);
+        writer.write(value.rudder);
+        writer.write(value.aux);   // fixed array: float32[8]
+    }
+};
+
+DUCTA_DECLARE_SERIALIZER_NODE(CdrChannels, Messages::Channels);
+```
+
+```json
+"cdr_channels": { "type": "CdrChannels", "config": { "topic": "channels" } }
+{ "channel_mapping.channels": "cdr_channels.value" }
+```
+
+Each new value of the input `value` is emitted as the event `SerializedMessage` (topic, schema,
+sequence, start time of the frame, CDR bytes) to every node handling it. `CdrWriter` writes
+primitives, strings, enumerations, fixed arrays, sequences (`write_sequence`, `write_bytes`),
+`builtin_interfaces/Time` (`write_time`) and nested types with a `Serializer`. With the embedded
+backend a message has at most `DUCTA_MAX_SERIALIZED_BYTES` (a larger one is dropped and logged);
+the standard backend has no limit.
+
+A node gets the start time of the frame if it has `iterate(Chrono::TimestampUS)` instead of
+`iterate()`; it is the same for every node of the frame.
+
+
 ## Developing Ducta
 
 Requirements: CMake ≥ 3.25, Conan 2, a C++17 compiler, and [just](https://github.com/casey/just) (optional).

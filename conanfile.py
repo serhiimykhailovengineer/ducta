@@ -114,3 +114,6 @@ class DuctaConan(ConanFile):
             )
         if not self.options.logging:
             self.cpp_info.defines.append("DUCTA_ENABLE_LOGGING=0")
+        if self.settings.os == "Windows":
+            # ducta/Network uses Winsock 2, and BCryptGenRandom for the WebSocket masks
+            self.cpp_info.system_libs.extend(["ws2_32", "bcrypt"])

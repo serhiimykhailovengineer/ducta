@@ -161,6 +161,55 @@
 #define DUCTA_LOG_LEVEL DUCTA_PROFILE_VALUE(0, 1)
 #endif
 
+// ========== Network (see ducta/Network) ==========
+
+// Bytes of one received UDP datagram (a longer datagram is cut). Only the embedded backend is
+// limited by it: the standard backend receives datagrams of any size (65507 bytes)
+#ifndef DUCTA_MAX_DATAGRAM_BYTES
+#define DUCTA_MAX_DATAGRAM_BYTES DUCTA_PROFILE_VALUE(1472, 256)
+#endif
+
+// Bytes that a TCP socket of a Receiver or Sender node keeps to send when the system cannot take
+// them at once (a value of `send` that does not fit in the free space is dropped)
+#ifndef DUCTA_TCP_BUFFER_BYTES
+#define DUCTA_TCP_BUFFER_BYTES DUCTA_PROFILE_VALUE(512, 128)
+#endif
+
+// Bytes that a Receiver node gets in one frame, all items together (embedded backend; the
+// standard backend grows the buffer as needed). Must be at least DUCTA_MAX_DATAGRAM_BYTES
+#ifndef DUCTA_RECEIVE_BUFFER_BYTES
+#define DUCTA_RECEIVE_BUFFER_BYTES DUCTA_PROFILE_VALUE(2048, 512)
+#endif
+
+// Items (datagrams) that a Receiver node gets in one frame; the next ones come in the next frames
+#ifndef DUCTA_MAX_RECEIVED_PER_FRAME
+#define DUCTA_MAX_RECEIVED_PER_FRAME DUCTA_PROFILE_VALUE(16, 4)
+#endif
+
+// 1: the Receiver and Sender nodes can use WebSocket ("ws"); 0: they cannot, and they are smaller
+// (their socket has room for the largest protocol)
+#ifndef DUCTA_NETWORK_WEBSOCKET
+#define DUCTA_NETWORK_WEBSOCKET 1
+#endif
+
+// Bytes of each of the two buffers (receive, send) of one WebSocket connection; the longest
+// message and the longest handshake must fit (embedded backend; the standard backend grows them)
+#ifndef DUCTA_WS_BUFFER_BYTES
+#define DUCTA_WS_BUFFER_BYTES DUCTA_PROFILE_VALUE(4096, 1024)
+#endif
+
+// Milliseconds that a WebSocket client has to finish the opening handshake; after them the
+// connection closes, so that idle connections cannot keep the places of a server
+#ifndef DUCTA_WS_HANDSHAKE_TIMEOUT_MS
+#define DUCTA_WS_HANDSHAKE_TIMEOUT_MS 5000
+#endif
+
+// Clients of a WebSocket server at the same time; each keeps two DUCTA_WS_BUFFER_BYTES buffers
+// inside the node with the embedded backend
+#ifndef DUCTA_MAX_WS_CLIENTS
+#define DUCTA_MAX_WS_CLIENTS DUCTA_PROFILE_VALUE(2, 1)
+#endif
+
 // ========== The same capacities in the whole program ==========
 
 #if !defined(DUCTA_NO_CAPACITY_CHECK)
@@ -213,7 +262,14 @@ constexpr uint64_t capacities_signature = signature_of(
     DUCTA_CONFIG_MAX_JSON_TOKENS,
     DUCTA_ENABLE_LOGGING,
     DUCTA_MAX_LOG_SINKS,
-    DUCTA_LOG_MESSAGE_LENGTH);
+    DUCTA_LOG_MESSAGE_LENGTH,
+    DUCTA_MAX_DATAGRAM_BYTES,
+    DUCTA_TCP_BUFFER_BYTES,
+    DUCTA_RECEIVE_BUFFER_BYTES,
+    DUCTA_MAX_RECEIVED_PER_FRAME,
+    DUCTA_NETWORK_WEBSOCKET,
+    DUCTA_WS_BUFFER_BYTES,
+    DUCTA_MAX_WS_CLIENTS);
 
 /* Of the program: the linker keeps one definition (initialized before any dynamic
  * initialization) for all source files, so a file with other capacities sees another value */

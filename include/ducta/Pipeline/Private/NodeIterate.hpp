@@ -31,6 +31,23 @@ struct has_iterate<T, void_t<decltype(::ducta::declval<T&>().iterate())>> : ::du
 template <class T>
 constexpr bool has_iterate_v = has_iterate<T>::value;
 
+/* iterate(Chrono::TimestampUS): the node gets the start time of the frame */
+template <class T, class = void>
+struct has_timed_iterate : ::ducta::false_type
+{
+};
+
+template <class T>
+struct has_timed_iterate<
+    T,
+    void_t<decltype(::ducta::declval<T&>().iterate(::ducta::declval<Chrono::TimestampUS>()))>>
+    : ::ducta::true_type
+{
+};
+
+template <class T>
+constexpr bool has_timed_iterate_v = has_timed_iterate<T>::value;
+
 template <class T, class = void>
 struct has_value_error_types : ::ducta::false_type
 {
@@ -204,14 +221,22 @@ Expected<bool, Error> call_init(NodeType& node)
 template <typename NodeType>
 Expected<bool, Error> call_iterate(NodeType& node, Chrono::TimestampUS timestamp)
 {
-    (void)timestamp;
-    if constexpr (!has_iterate_v<NodeType>)
+    if constexpr (has_timed_iterate_v<NodeType>)
     {
-        return true; // no iterate() => always continue
+        // The start time of the frame, the same for every node of the frame
+        return call_node([&node, timestamp]() -> decltype(node.iterate(timestamp)) {
+            return node.iterate(timestamp);
+        });
+    }
+    else if constexpr (has_iterate_v<NodeType>)
+    {
+        (void)timestamp;
+        return call_node([&node]() -> decltype(node.iterate()) { return node.iterate(); });
     }
     else
     {
-        return call_node([&node]() -> decltype(node.iterate()) { return node.iterate(); });
+        (void)timestamp;
+        return true; // no iterate() => always continue
     }
 }
 

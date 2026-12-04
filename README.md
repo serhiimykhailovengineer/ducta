@@ -130,6 +130,55 @@ to nothing, their arguments are not evaluated, and the logger does nothing; crea
 under `#if DUCTA_ENABLE_LOGGING` so that they are not compiled in either. The logger is not
 thread-safe yet.
 
+### Serialization (CDR)
+
+`ducta/Serialization/` turns node outputs into messages that transport nodes (an MCAP file,
+UDP, serial, ...) send or store. Values are encoded in CDR (XCDR1, little endian, the encoding of
+ROS 2 messages) with a ROS 2 `.msg` schema, which tools such as Lichtblick and Foxglove decode.
+A type becomes serializable with a `Serializer<T>` specialization:
+
+```cpp
+#include "ducta/Serialization/SerializerNode.hpp"
+
+template <>
+struct ducta::Serialization::Serializer<Messages::Channels>
+{
+    static StringView name()
+    {
+        return "autopilot/msg/Channels";
+    }
+    static StringView schema()
+    {
+        return "float32 aileron\nfloat32 elevator\nfloat32 throttle\nfloat32 rudder\nfloat32[8] aux\n";
+    }
+    static void serialize(CdrWriter& writer, Messages::Channels const& value)
+    {
+        writer.write(value.aileron);
+        writer.write(value.elevator);
+        writer.write(value.throttle);
+        writer.write(value.rudder);
+        writer.write(value.aux);   // fixed array: float32[8]
+    }
+};
+
+DUCTA_DECLARE_SERIALIZER_NODE(CdrChannels, Messages::Channels);
+```
+
+```json
+"cdr_channels": { "type": "CdrChannels", "config": { "topic": "channels" } }
+{ "channel_mapping.channels": "cdr_channels.value" }
+```
+
+Each new value of the input `value` is emitted as the event `SerializedMessage` (topic, schema,
+sequence, start time of the frame, CDR bytes) to every node handling it. `CdrWriter` writes
+primitives, strings, enumerations, fixed arrays, sequences (`write_sequence`, `write_bytes`),
+`builtin_interfaces/Time` (`write_time`) and nested types with a `Serializer`. With the embedded
+backend a message has at most `DUCTA_MAX_SERIALIZED_BYTES` (a larger one is dropped and logged);
+the standard backend has no limit.
+
+A node gets the start time of the frame if it has `iterate(Chrono::TimestampUS)` instead of
+`iterate()`; it is the same for every node of the frame.
+
 ## Developing Ducta
 
 Requirements: CMake ≥ 3.25, Conan 2, a C++17 compiler, and [just](https://github.com/casey/just) (optional).

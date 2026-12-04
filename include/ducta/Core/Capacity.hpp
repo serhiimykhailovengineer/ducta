@@ -161,6 +161,14 @@
 #define DUCTA_LOG_LEVEL DUCTA_PROFILE_VALUE(0, 1)
 #endif
 
+// ========== Serialization (see ducta/Serialization) ==========
+
+// Bytes of one serialized message (CDR) of a serializer node. Only the embedded backend is
+// limited by it: the standard backend grows the buffer as needed
+#ifndef DUCTA_MAX_SERIALIZED_BYTES
+#define DUCTA_MAX_SERIALIZED_BYTES DUCTA_PROFILE_VALUE(512, 128)
+#endif
+
 // ========== The same capacities in the whole program ==========
 
 #if !defined(DUCTA_NO_CAPACITY_CHECK)
@@ -213,7 +221,8 @@ constexpr uint64_t capacities_signature = signature_of(
     DUCTA_CONFIG_MAX_JSON_TOKENS,
     DUCTA_ENABLE_LOGGING,
     DUCTA_MAX_LOG_SINKS,
-    DUCTA_LOG_MESSAGE_LENGTH);
+    DUCTA_LOG_MESSAGE_LENGTH,
+    DUCTA_MAX_SERIALIZED_BYTES);
 
 /* Of the program: the linker keeps one definition (initialized before any dynamic
  * initialization) for all source files, so a file with other capacities sees another value */

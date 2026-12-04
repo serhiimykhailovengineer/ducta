@@ -74,6 +74,9 @@ ducta_capacity_option(DUCTA_CONFIG_MAX_JSON_TOKENS "JSON tokens of one document 
 ducta_capacity_option(DUCTA_MAX_LOG_SINKS "Sinks attached to the logger at the same time")
 ducta_capacity_option(DUCTA_LOG_MESSAGE_LENGTH "Maximum length of a log message (characters)")
 
+# Serialization
+ducta_capacity_option(DUCTA_MAX_SERIALIZED_BYTES "Bytes of one serialized message of a serializer node (embedded backend)")
+
 # Compile definitions of the options, added to ducta::ducta
 set(DUCTA_OPTION_DEFINITIONS)
 if (DUCTA_CAPACITY_PROFILE STREQUAL "mcu")

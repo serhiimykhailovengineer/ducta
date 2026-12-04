@@ -7,7 +7,7 @@
  * (the time only with Logger::set_time_source()). A sink derives from TextSink<itself> and
  * implements the line output; flush() is optional:
  *
- *     class UdpSink : public ducta::Log::TextSink<UdpSink>
+ *     class UDPSink : public ducta::Log::TextSink<UDPSink>
  *     {
  *     public:
  *         void write_line(ducta::StringView line, ducta::Log::Level level);

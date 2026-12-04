@@ -161,6 +161,14 @@
 #define DUCTA_LOG_LEVEL DUCTA_PROFILE_VALUE(0, 1)
 #endif
 
+// ========== Network (see ducta/Network) ==========
+
+// Bytes of one received UDP datagram (a longer datagram is cut). Only the embedded backend is
+// limited by it: the standard backend receives datagrams of any size (65507 bytes)
+#ifndef DUCTA_MAX_DATAGRAM_BYTES
+#define DUCTA_MAX_DATAGRAM_BYTES DUCTA_PROFILE_VALUE(1472, 256)
+#endif
+
 // ========== The same capacities in the whole program ==========
 
 #if !defined(DUCTA_NO_CAPACITY_CHECK)
@@ -213,7 +221,8 @@ constexpr uint64_t capacities_signature = signature_of(
     DUCTA_CONFIG_MAX_JSON_TOKENS,
     DUCTA_ENABLE_LOGGING,
     DUCTA_MAX_LOG_SINKS,
-    DUCTA_LOG_MESSAGE_LENGTH);
+    DUCTA_LOG_MESSAGE_LENGTH,
+    DUCTA_MAX_DATAGRAM_BYTES);
 
 /* Of the program: the linker keeps one definition (initialized before any dynamic
  * initialization) for all source files, so a file with other capacities sees another value */

@@ -130,6 +130,51 @@ to nothing, their arguments are not evaluated, and the logger does nothing; crea
 under `#if DUCTA_ENABLE_LOGGING` so that they are not compiled in either. The logger is not
 thread-safe yet.
 
+### Network (UDP)
+
+The `ducta/Network` module sends data to other programs. `Address` (IPv4) and
+`UDPSocket` are classes that you can also use without a node. The socket backend comes from the
+platform:
+
+| Platform | Backend |
+|---|---|
+| Linux, macOS | BSD sockets |
+| ESP32 (ESP-IDF, Arduino) | BSD sockets (lwIP) |
+| Windows | Winsock 2 (CMake and Conan link `ws2_32`) |
+| ESP8266 (Arduino) | `WiFiUDP` |
+
+To select the backend yourself, define `DUCTA_NETWORK_BACKEND` as `DUCTA_NETWORK_BACKEND_BSD`,
+`DUCTA_NETWORK_BACKEND_WINSOCK` or `DUCTA_NETWORK_BACKEND_ARDUINO` (for example the Arduino
+backend on an ESP32).
+
+`UDPSender` and `UDPReceiver` send and receive raw bytes; they do not know what the bytes are.
+Each new value of the input `send` (`Span<uint8_t const>`) of `UDPSender` becomes one datagram to
+`host`:`port`, and a datagram that comes to `local_port` becomes a new value of the output
+`received` of `UDPReceiver`.
+
+```cpp
+#include "ducta/Network/UDPReceiver.hpp"
+#include "ducta/Network/UDPSender.hpp"
+
+DECLARE_NODE(UDPOut, ducta::Network::UDPSender);
+DECLARE_NODE(UDPIn, ducta::Network::UDPReceiver);
+```
+
+```json
+"out": { "type": "UDPOut", "config": { "host": "192.168.1.20", "port": 14555 } }
+"in": { "type": "UDPIn", "config": { "local_port": 14550 } }
+{ "producer.bytes": "out.send" }, { "in.received": "consumer.bytes" }
+```
+
+- `UDPReceiver` does not wait. It reads at most one datagram in each frame (the oldest); the
+  next ones stay in the buffer of the system. `received` refers to the buffer of the node and is
+  valid until the next frame.
+- With the embedded backend a received datagram has at most `DUCTA_MAX_DATAGRAM_BYTES`
+  (1472, `mcu` profile: 256); a longer one is cut. The standard backend receives any datagram.
+- `init()` returns an error if the host has no address or the port is not free. A host name is
+  resolved in `init()` (on a microcontroller, connect the WiFi first). If the system cannot send
+  a datagram, `UDPSender` loses it, logs the first error and the pipeline continues.
+
 ## Developing Ducta
 
 Requirements: CMake ≥ 3.25, Conan 2, a C++17 compiler, and [just](https://github.com/casey/just) (optional).

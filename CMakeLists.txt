@@ -74,6 +74,10 @@ else()
 endif()
 target_compile_definitions(ducta INTERFACE ${DUCTA_OPTION_DEFINITIONS})
 target_link_libraries(ducta INTERFACE ${DUCTA_DEPENDENCIES})
+if(WIN32)
+    # ducta/Network uses Winsock 2
+    target_link_libraries(ducta INTERFACE ws2_32)
+endif()
 
 # ========== Install: find_package(ducta) ==========
 

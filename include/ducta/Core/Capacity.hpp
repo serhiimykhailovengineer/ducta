@@ -210,6 +210,14 @@
 #define DUCTA_MAX_WS_CLIENTS DUCTA_PROFILE_VALUE(2, 1)
 #endif
 
+// ========== Serialization (see ducta/Serialization) ==========
+
+// Bytes of one serialized message (CDR) of a serializer node. Only the embedded backend is
+// limited by it: the standard backend grows the buffer as needed
+#ifndef DUCTA_MAX_SERIALIZED_BYTES
+#define DUCTA_MAX_SERIALIZED_BYTES DUCTA_PROFILE_VALUE(512, 128)
+#endif
+
 // ========== The same capacities in the whole program ==========
 
 #if !defined(DUCTA_NO_CAPACITY_CHECK)
@@ -263,6 +271,7 @@ constexpr uint64_t capacities_signature = signature_of(
     DUCTA_ENABLE_LOGGING,
     DUCTA_MAX_LOG_SINKS,
     DUCTA_LOG_MESSAGE_LENGTH,
+    DUCTA_MAX_SERIALIZED_BYTES,
     DUCTA_MAX_DATAGRAM_BYTES,
     DUCTA_TCP_BUFFER_BYTES,
     DUCTA_RECEIVE_BUFFER_BYTES,

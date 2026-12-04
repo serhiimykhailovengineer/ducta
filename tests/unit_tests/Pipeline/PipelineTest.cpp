@@ -180,6 +180,68 @@ TEST(PipelineTest, target_frame_duration_reads_the_clock_again_and_sleeps_the_re
     pipeline.release();
 }
 
+namespace {
+/* Records the timestamp its iterate(Chrono::TimestampUS) gets */
+struct TimedNode
+{
+    std::vector<Chrono::TimestampUS> received;
+
+    void init()
+    {
+    }
+
+    void iterate(Chrono::TimestampUS timestamp)
+    {
+        received.push_back(timestamp);
+    }
+
+    void release()
+    {
+    }
+};
+} // namespace
+
+TEST(PipelineTest, every_node_gets_the_start_time_of_the_frame)
+{
+    Pipeline::ClockMock clock_mock;
+    TimedNode first;
+    Pipeline::IterableNodeMock<void> middle_mock;
+    TimedNode last;
+    Pipeline::Nodes nodes;
+    nodes.add_node("first", first);
+    nodes.add_node("middle", middle_mock);
+    nodes.add_node("last", last);
+
+    Pipeline::Pipeline pipeline{Pipeline::Clock{clock_mock}};
+    Pipeline::Pipeline::Config config{};
+    config.order = makeVector<Pipeline::NodeName, DUCTA_MAX_NODES>("first", "middle", "last");
+    config.target_frame_duration = Chrono::TimestampUS{1000};
+    ASSERT_TRUE(pipeline.configure(nodes, config));
+
+    EXPECT_CALL(middle_mock, init()).Times(1);
+    pipeline.init();
+    {
+        ::testing::InSequence seq;
+        EXPECT_CALL(clock_mock, now()).WillOnce(::testing::Return(Chrono::TimestampUS{100}));
+        EXPECT_CALL(middle_mock, iterate()).Times(1);
+        EXPECT_CALL(clock_mock, now()).WillOnce(::testing::Return(Chrono::TimestampUS{400}));
+        EXPECT_CALL(clock_mock, sleepFor(Chrono::TimestampUS{700})).Times(1);
+        EXPECT_CALL(clock_mock, now()).WillOnce(::testing::Return(Chrono::TimestampUS{1100}));
+        EXPECT_CALL(middle_mock, iterate()).Times(1);
+        EXPECT_CALL(clock_mock, now()).WillOnce(::testing::Return(Chrono::TimestampUS{1300}));
+        EXPECT_CALL(clock_mock, sleepFor(Chrono::TimestampUS{800})).Times(1);
+    }
+    EXPECT_TRUE(pipeline.iterate());
+    EXPECT_TRUE(pipeline.iterate());
+
+    std::vector<Chrono::TimestampUS> const frames{Chrono::TimestampUS{100}, Chrono::TimestampUS{1100}};
+    EXPECT_EQ(first.received, frames);
+    EXPECT_EQ(last.received, frames); // not the time the node itself started
+
+    EXPECT_CALL(middle_mock, release()).Times(1);
+    pipeline.release();
+}
+
 #if DUCTA_ENABLE_TRACING
 TEST(PipelineTest, tracing_reads_the_clock_once_per_node)
 {

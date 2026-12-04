@@ -90,6 +90,9 @@ ducta_capacity_option(DUCTA_WS_BUFFER_BYTES "Bytes of each buffer of one WebSock
 ducta_capacity_option(DUCTA_MAX_WS_CLIENTS "Clients of a WebSocket server at the same time")
 ducta_capacity_option(DUCTA_WS_HANDSHAKE_TIMEOUT_MS "Milliseconds that a WebSocket client has to finish the opening handshake")
 
+# Serialization
+ducta_capacity_option(DUCTA_MAX_SERIALIZED_BYTES "Bytes of one serialized message of a serializer node (embedded backend)")
+
 # Compile definitions of the options, added to ducta::ducta
 set(DUCTA_OPTION_DEFINITIONS)
 if (DUCTA_CAPACITY_PROFILE STREQUAL "mcu")

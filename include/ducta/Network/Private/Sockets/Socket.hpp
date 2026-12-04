@@ -72,6 +72,11 @@ inline bool is_would_block(int error) noexcept
     return error == WSAEWOULDBLOCK;
 }
 
+inline bool is_in_progress(int error) noexcept
+{
+    return error == WSAEWOULDBLOCK;
+}
+
 inline Error socket_error(StringView operation, int error)
 {
     char text[128] = {};
@@ -153,6 +158,27 @@ inline int wait_readable(NativeSocket socket, int milliseconds) noexcept
     return ready > 0 ? 1 : ready;
 }
 
+/* 1: the socket can be written (or the connection has finished), 0: timeout, -1: error */
+inline int wait_writable(NativeSocket socket, int milliseconds) noexcept
+{
+    WSAPOLLFD descriptor{};
+    descriptor.fd = socket;
+    descriptor.events = POLLWRNORM;
+    int const ready = ::WSAPoll(&descriptor, 1, milliseconds);
+    return ready > 0 ? 1 : ready;
+}
+
+/* Winsock does not raise SIGPIPE and SO_REUSEADDR would allow to steal a port: nothing to do */
+inline void prepare_tcp_socket(NativeSocket) noexcept
+{
+}
+
+inline void allow_address_reuse(NativeSocket) noexcept
+{
+}
+
+constexpr int kSendFlags = 0;
+
 #else
 
 using NativeSocket = int;
@@ -173,6 +199,11 @@ inline bool is_interrupted(int error) noexcept
 inline bool is_would_block(int error) noexcept
 {
     return error == EAGAIN || error == EWOULDBLOCK;
+}
+
+inline bool is_in_progress(int error) noexcept
+{
+    return error == EINPROGRESS;
 }
 
 inline Error socket_error(StringView operation, int error)
@@ -224,10 +255,59 @@ inline int wait_readable(NativeSocket socket, int milliseconds) noexcept
     return ready > 0 ? 1 : ready;
 }
 
+/* 1: the socket can be written (or the connection has finished), 0: timeout, -1: error */
+inline int wait_writable(NativeSocket socket, int milliseconds) noexcept
+{
+#if defined(ESP_PLATFORM)
+    fd_set writable;
+    FD_ZERO(&writable);
+    FD_SET(socket, &writable);
+    timeval timeout{};
+    timeout.tv_sec = milliseconds / 1000;
+    timeout.tv_usec = (milliseconds % 1000) * 1000;
+    int const ready = ::select(socket + 1, nullptr, &writable, nullptr, &timeout);
+#else
+    pollfd descriptor{};
+    descriptor.fd = socket;
+    descriptor.events = POLLOUT;
+    int const ready = ::poll(&descriptor, 1, milliseconds);
+#endif
+    return ready > 0 ? 1 : ready;
+}
+
+/* A write to a closed connection must give an error, not the signal SIGPIPE */
+inline void prepare_tcp_socket(NativeSocket socket) noexcept
+{
+#if defined(SO_NOSIGPIPE)
+    int const enable = 1;
+    ::setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &enable, sizeof(enable));
+#else
+    (void)socket;
+#endif
+}
+
+inline void allow_address_reuse(NativeSocket socket) noexcept
+{
+    int const enable = 1;
+    ::setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable));
+}
+
+#if defined(MSG_NOSIGNAL)
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
+
 #endif
 
 /* State of a UDP socket */
 struct UDPHandle
+{
+    NativeSocket socket = kInvalidSocket;
+};
+
+/* State of a TCP socket */
+struct TCPHandle
 {
     NativeSocket socket = kInvalidSocket;
 };

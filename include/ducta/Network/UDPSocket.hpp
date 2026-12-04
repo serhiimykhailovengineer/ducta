@@ -1,5 +1,5 @@
 /**
- * @file UdpSocket.hpp
+ * @file UDPSocket.hpp
  * @brief Non-blocking UDP socket (IPv4)
  *
  *     UDPSocket socket;

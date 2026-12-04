@@ -169,6 +169,23 @@
 #define DUCTA_MAX_DATAGRAM_BYTES DUCTA_PROFILE_VALUE(1472, 256)
 #endif
 
+// Bytes that a TCP socket of a Receiver or Sender node keeps to send when the system cannot take
+// them at once (a value of `send` that does not fit in the free space is dropped)
+#ifndef DUCTA_TCP_BUFFER_BYTES
+#define DUCTA_TCP_BUFFER_BYTES DUCTA_PROFILE_VALUE(512, 128)
+#endif
+
+// Bytes that a Receiver node gets in one frame, all items together (embedded backend; the
+// standard backend grows the buffer as needed). Must be at least DUCTA_MAX_DATAGRAM_BYTES
+#ifndef DUCTA_RECEIVE_BUFFER_BYTES
+#define DUCTA_RECEIVE_BUFFER_BYTES DUCTA_PROFILE_VALUE(2048, 512)
+#endif
+
+// Items (datagrams) that a Receiver node gets in one frame; the next ones come in the next frames
+#ifndef DUCTA_MAX_RECEIVED_PER_FRAME
+#define DUCTA_MAX_RECEIVED_PER_FRAME DUCTA_PROFILE_VALUE(16, 4)
+#endif
+
 // ========== The same capacities in the whole program ==========
 
 #if !defined(DUCTA_NO_CAPACITY_CHECK)
@@ -222,7 +239,10 @@ constexpr uint64_t capacities_signature = signature_of(
     DUCTA_ENABLE_LOGGING,
     DUCTA_MAX_LOG_SINKS,
     DUCTA_LOG_MESSAGE_LENGTH,
-    DUCTA_MAX_DATAGRAM_BYTES);
+    DUCTA_MAX_DATAGRAM_BYTES,
+    DUCTA_TCP_BUFFER_BYTES,
+    DUCTA_RECEIVE_BUFFER_BYTES,
+    DUCTA_MAX_RECEIVED_PER_FRAME);
 
 /* Of the program: the linker keeps one definition (initialized before any dynamic
  * initialization) for all source files, so a file with other capacities sees another value */

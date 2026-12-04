@@ -1,14 +1,12 @@
 /**
- * @file UdpSocket.inl
- * @brief Implementation of UdpSocket for the selected backend
+ * @file Timeout.hpp
+ * @brief Private conversion of socket timeouts
  */
 
-#ifndef DUCTA_NETWORK_UDP_SOCKET_INL
-#define DUCTA_NETWORK_UDP_SOCKET_INL
+#ifndef DUCTA_NETWORK_PRIVATE_TIMEOUT_HPP
+#define DUCTA_NETWORK_PRIVATE_TIMEOUT_HPP
 
-#include "ducta/Network/UDPSocket.hpp"
-
-#include "ducta/Network/Private/Backend.hpp"
+#include "ducta/Chrono/Chrono.hpp"
 
 namespace ducta {
 namespace Network {
@@ -26,10 +24,4 @@ inline int timeout_milliseconds(Chrono::TimestampUS timeout) noexcept
 } // namespace Network
 } // namespace ducta
 
-#if DUCTA_NETWORK_BACKEND == DUCTA_NETWORK_BACKEND_ARDUINO
-#include "ducta/Network/Private/Arduino/UDPSocket.inl"
-#else
-#include "ducta/Network/Private/Sockets/UDPSocket.inl"
-#endif
-
-#endif // DUCTA_NETWORK_UDP_SOCKET_INL
+#endif // DUCTA_NETWORK_PRIVATE_TIMEOUT_HPP

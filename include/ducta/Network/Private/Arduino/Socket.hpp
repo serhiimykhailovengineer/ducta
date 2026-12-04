@@ -32,6 +32,14 @@ struct UDPHandle
     bool open = false;
 };
 
+/* State of a TCP socket: a connection (client) or a listening server */
+struct TCPHandle
+{
+    WiFiClient client;
+    WiFiServer* server = nullptr;
+    bool connection_open = false;
+};
+
 inline IPAddress to_native(Address const& address)
 {
     auto const& octets = address.octets();

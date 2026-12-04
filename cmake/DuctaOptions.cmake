@@ -76,6 +76,9 @@ ducta_capacity_option(DUCTA_LOG_MESSAGE_LENGTH "Maximum length of a log message 
 
 # Network
 ducta_capacity_option(DUCTA_MAX_DATAGRAM_BYTES "Bytes of one received UDP datagram (embedded backend)")
+ducta_capacity_option(DUCTA_TCP_BUFFER_BYTES "Bytes that a TCP socket of a Receiver or Sender keeps to send")
+ducta_capacity_option(DUCTA_RECEIVE_BUFFER_BYTES "Bytes that a Receiver gets in one frame (embedded backend)")
+ducta_capacity_option(DUCTA_MAX_RECEIVED_PER_FRAME "Items (datagrams) that a Receiver gets in one frame")
 
 # Compile definitions of the options, added to ducta::ducta
 set(DUCTA_OPTION_DEFINITIONS)

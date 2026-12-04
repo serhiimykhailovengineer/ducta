@@ -130,10 +130,10 @@ to nothing, their arguments are not evaluated, and the logger does nothing; crea
 under `#if DUCTA_ENABLE_LOGGING` so that they are not compiled in either. The logger is not
 thread-safe yet.
 
-### Network (UDP)
+### Network (UDP and TCP)
 
-The `ducta/Network` module sends data to other programs. `Address` (IPv4) and
-`UDPSocket` are classes that you can also use without a node. The socket backend comes from the
+The `ducta/Network` module sends and receives data of other programs. `Address` (IPv4) and
+`UDPSocket` and `TCPSocket` are classes that you can also use without a node. The socket backend comes from the
 platform:
 
 | Platform | Backend |
@@ -141,39 +141,67 @@ platform:
 | Linux, macOS | BSD sockets |
 | ESP32 (ESP-IDF, Arduino) | BSD sockets (lwIP) |
 | Windows | Winsock 2 (CMake and Conan link `ws2_32`) |
-| ESP8266 (Arduino) | `WiFiUDP` |
+| ESP8266 (Arduino) | `WiFiUDP`, `WiFiClient`, `WiFiServer` |
 
 To select the backend yourself, define `DUCTA_NETWORK_BACKEND` as `DUCTA_NETWORK_BACKEND_BSD`,
 `DUCTA_NETWORK_BACKEND_WINSOCK` or `DUCTA_NETWORK_BACKEND_ARDUINO` (for example the Arduino
 backend on an ESP32).
 
-`UDPSender` and `UDPReceiver` send and receive raw bytes; they do not know what the bytes are.
-Each new value of the input `send` (`Span<uint8_t const>`) of `UDPSender` becomes one datagram to
-`host`:`port`, and a datagram that comes to `local_port` becomes a new value of the output
-`received` of `UDPReceiver`.
+Two nodes move raw bytes; they do not know what the bytes are. Put `Receiver` at the start of
+the frame and `Sender` at the end:
+
+- `Receiver` opens a socket. Its output `received` is the list of the bytes that came in the
+  frame (`Span<Span<uint8_t const> const>`): one item for each UDP datagram, one item for all TCP
+  bytes of the frame. Its output `link` gives the socket to a `Sender`.
+- `Sender` sends each new value of its input `send` (`Span<uint8_t const>`) over the socket of
+  its input `link`. With a `protocol` in its configuration it opens its own socket instead.
+
+One socket in both directions (the usual case, for example MAVLink with ArduPilot SITL):
 
 ```cpp
-#include "ducta/Network/UDPReceiver.hpp"
-#include "ducta/Network/UDPSender.hpp"
+#include "ducta/Network/Receiver.hpp"
+#include "ducta/Network/Sender.hpp"
 
-DECLARE_NODE(UDPOut, ducta::Network::UDPSender);
-DECLARE_NODE(UDPIn, ducta::Network::UDPReceiver);
+DECLARE_NODE(Receiver, ducta::Network::Receiver);
+DECLARE_NODE(Sender, ducta::Network::Sender);
 ```
 
 ```json
-"out": { "type": "UDPOut", "config": { "host": "192.168.1.20", "port": 14555 } }
-"in": { "type": "UDPIn", "config": { "local_port": 14550 } }
-{ "producer.bytes": "out.send" }, { "in.received": "consumer.bytes" }
+"nodes": {
+  "in":  { "type": "Receiver", "config": { "protocol": "tcp", "host": "127.0.0.1", "port": 5760 } },
+  "out": { "type": "Sender" }
+},
+"pipeline": {
+  "order": ["in", "decoder", "encoder", "out"],
+  "connections": [ { "in.received": "decoder.bytes" }, { "encoder.bytes": "out.send" },
+                   { "in.link": "out.link" } ]
+}
 ```
 
-- `UDPReceiver` does not wait. It reads at most one datagram in each frame (the oldest); the
-  next ones stay in the buffer of the system. `received` refers to the buffer of the node and is
-  valid until the next frame.
-- With the embedded backend a received datagram has at most `DUCTA_MAX_DATAGRAM_BYTES`
-  (1472, `mcu` profile: 256); a longer one is cut. The standard backend receives any datagram.
+Only out (for example telemetry): `{ "type": "Sender", "config": { "protocol": "udp", "host":
+"192.168.1.20", "port": 14555 } }`.
+
+| `protocol` | Configuration | The socket |
+|---|---|---|
+| `udp` | `local_port` | receives on the port; `link` sends to the sender of the last datagram |
+| `udp` | `host`, `port` (`local_port` optional) | sends to `host`:`port` and receives the replies |
+| `tcp` | `host`, `port`, `retry_frames` | connects to the server; again `retry_frames` (100) frames after a failure |
+| `tcp` | `local_port` | listens and keeps one client; takes the next one when it goes away |
+
+- The nodes never wait. A datagram or bytes that cannot go (no connection, no destination yet,
+  full buffer) are dropped; the node logs the first drop and the pipeline continues.
+- Limits of one frame of `Receiver`: `DUCTA_MAX_RECEIVED_PER_FRAME` items (16, `mcu`: 4). With the
+  embedded backend the items have at most `DUCTA_RECEIVE_BUFFER_BYTES` together (2048, `mcu`:
+  512), and a datagram is read only if `DUCTA_MAX_DATAGRAM_BYTES` are free (1472, `mcu`: 256; a
+  longer datagram is cut). The rest stays in the system and comes in the next frames. The list
+  and its bytes are valid until the next frame.
+- TCP bytes that the system cannot take at once wait in a buffer of `DUCTA_TCP_BUFFER_BYTES`
+  (512, `mcu`: 128).
+- With the embedded backend and the default profile a `Receiver` is about 5 KB (two outputs and
+  the receive buffer): set `DUCTA_NODE_STORAGE_BYTES` to the size of all nodes.
 - `init()` returns an error if the host has no address or the port is not free. A host name is
-  resolved in `init()` (on a microcontroller, connect the WiFi first). If the system cannot send
-  a datagram, `UDPSender` loses it, logs the first error and the pipeline continues.
+  resolved in `init()` (on a microcontroller, connect the WiFi first). On the Arduino backend
+  `TCPSocket::connect()` waits until the connection is ready or has failed.
 
 ## Developing Ducta
 

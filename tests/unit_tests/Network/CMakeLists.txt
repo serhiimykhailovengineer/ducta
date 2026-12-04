@@ -3,7 +3,8 @@ set(TARGET_NAME NetworkTests)
 add_executable(${TARGET_NAME}
     AddressTest.cpp
     UDPSocketTest.cpp
-    UDPSenderReceiverTest.cpp
+    ReceiverSenderTest.cpp
+    TCPSocketTest.cpp
 )
 
 target_link_libraries(${TARGET_NAME}
@@ -12,5 +13,11 @@ target_link_libraries(${TARGET_NAME}
         GTest::gtest
         ducta::ducta
 )
+
+# With the embedded backend and the default profile a Receiver (two outputs and a receive buffer)
+# is about 5 KB, more than the default node storage of all nodes
+if (NOT DUCTA_NODE_STORAGE_BYTES)
+    target_compile_definitions(${TARGET_NAME} PRIVATE DUCTA_NODE_STORAGE_BYTES=16384)
+endif()
 
 gtest_discover_tests(${TARGET_NAME})

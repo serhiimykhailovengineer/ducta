@@ -1,5 +1,5 @@
 /**
- * @file Utf8.hpp
+ * @file UTF8.hpp
  * @brief Private UTF-8 check (RFC 3629) of WebSocket text messages and close reasons
  */
 

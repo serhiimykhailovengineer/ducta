@@ -1,5 +1,5 @@
 /**
- * @file Sha1.hpp
+ * @file SHA1.hpp
  * @brief Private SHA-1 (FIPS 180-4) and Base64 (RFC 4648) for the WebSocket handshake
  *
  * The handshake uses SHA-1 only to show that the server read the request (RFC 6455, 4.2.2);

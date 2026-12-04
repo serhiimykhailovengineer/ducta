@@ -9,6 +9,7 @@
 #include <etl/vector.h>
 #include "ducta/Core/ETLProfile.hpp"
 #else
+#include <algorithm>
 #include <vector>
 #endif
 

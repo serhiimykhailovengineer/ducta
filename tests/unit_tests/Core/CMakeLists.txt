@@ -3,6 +3,7 @@ set(TARGET_NAME CoreTests)
 add_executable(${TARGET_NAME}
     SourceLocationTest.cpp
     CheckedMathTest.cpp
+    VectorTest.cpp
 )
 
 target_link_libraries(${TARGET_NAME}

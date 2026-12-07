@@ -26,6 +26,9 @@
 #if DUCTA_NETWORK_WEBSOCKET
 #include "ducta/Network/Private/WebSocket/WSTransport.hpp"
 #endif
+#if DUCTA_NETWORK_SHM
+#include "ducta/Network/Private/ShmTransport.hpp"
+#endif
 
 namespace ducta {
 namespace Network {
@@ -33,6 +36,25 @@ namespace Private {
 
 using TCPClientTransport = TCPTransport<TCPClientEndpoint>;
 using TCPServerTransport = TCPTransport<TCPServerEndpoint>;
+
+template <class Name>
+bool valid_shm_name(Name const& name)
+{
+#if defined(__APPLE__)
+    if (name.size() > 24)
+    {
+        return false;
+    }
+#endif
+    for (char character : name)
+    {
+        if (character == '/' || character == '\\' || character == '\0')
+        {
+            return false;
+        }
+    }
+    return !name.empty();
+}
 
 template <class... Types>
 struct LargestOf;
@@ -54,12 +76,15 @@ struct LargestOf<Type, Rest...>
 
 class TransportSlot
 {
+    using Largest = LargestOf<
+        UDPTransport, TCPClientTransport,
 #if DUCTA_NETWORK_WEBSOCKET
-    using Largest = LargestOf<UDPTransport, TCPClientTransport, TCPServerTransport, WSClientTransport,
-                              WSServerTransport>;
-#else
-    using Largest = LargestOf<UDPTransport, TCPClientTransport, TCPServerTransport>;
+        WSClientTransport, WSServerTransport,
 #endif
+#if DUCTA_NETWORK_SHM
+        ShmTransport,
+#endif
+        TCPServerTransport>;
 
 public:
     TransportSlot() = default;
@@ -112,6 +137,9 @@ struct TransportSettings
     StringView path;        // WebSocket client
     StringView subprotocol; // WebSocket
     StringView name;        // for the log
+    StringView segment;
+    uint32_t ring_capacity = 0;
+    bool shm_writer = false;
 };
 
 /*
@@ -125,6 +153,20 @@ struct TransportSettings
 inline Expected<void, Error> open_transport(TransportSlot& slot, TransportSettings const& settings)
 {
     slot.reset();
+
+    if (settings.protocol == StringView{"shm"})
+    {
+#if DUCTA_NETWORK_SHM
+        if (!valid_shm_name(settings.segment) ||
+            (settings.shm_writer && !shm_capacity_valid(settings.ring_capacity)))
+        {
+            return Unexpected<Error>{make_error("SHM: The segment name or capacity is invalid")};
+        }
+        return slot.emplace<ShmTransport>().open(settings.segment, settings.ring_capacity);
+#else
+        return Unexpected<Error>{make_error("SHM is off")};
+#endif
+    }
 
     if (settings.protocol == StringView{"udp"})
     {
@@ -184,7 +226,7 @@ inline Expected<void, Error> open_transport(TransportSlot& slot, TransportSettin
 #endif
     }
 
-    return Unexpected<Error>{make_error("the protocol is not udp, tcp or ws")};
+    return Unexpected<Error>{make_error("The protocol is invalid")};
 }
 
 } // namespace Private

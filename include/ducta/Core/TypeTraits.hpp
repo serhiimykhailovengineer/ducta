@@ -46,6 +46,8 @@ using etl::is_floating_point_v;
 using etl::is_integral_v;
 using etl::is_signed_v;
 
+using etl::is_enum;
+
 #else
 
 using true_type = std::true_type;
@@ -73,6 +75,8 @@ using remove_reference_t = typename std::remove_reference<T>::type;
 using std::is_floating_point_v;
 using std::is_integral_v;
 using std::is_signed_v;
+
+using std::is_enum;
 
 #endif
 

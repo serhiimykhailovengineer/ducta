@@ -61,9 +61,10 @@ inline int source_count = 0;
 
 struct ByteSource
 {
-    IO::TOutput<Span<uint8_t const>> bytes;
+    IO::TOutput<Sender::Packets> packets;
     int frame = 0; // wider than the payload byte: it does not wrap
     uint8_t buffer[2] = {0xCD, 0};
+    Span<uint8_t const> packet{buffer, sizeof(buffer)};
 
     void init()
     {
@@ -75,7 +76,7 @@ struct ByteSource
         if (frame <= source_count)
         {
             buffer[1] = static_cast<uint8_t>(frame);
-            bytes.set(Span<uint8_t const>{buffer, sizeof(buffer)});
+            packets.set(Sender::Packets{&packet, 1});
         }
     }
     void release()
@@ -239,7 +240,7 @@ std::string header_value(std::string const& head, std::string const& name)
 
 } // namespace WSTest
 
-DEFINE_NODE_OUTPUTS(WSTest::ByteSource, ("bytes", bytes));
+DEFINE_NODE_OUTPUTS(WSTest::ByteSource, ("packets", packets));
 DEFINE_NODE_INPUTS(WSTest::ListSink, ("items", items));
 DECLARE_NODE(WsSource, WSTest::ByteSource);
 DECLARE_NODE(WsSink, WSTest::ListSink);
@@ -257,7 +258,7 @@ std::string pipeline(std::string const& receiver, std::string const& sender = "{
       "in": { "type": "WsReceiver", "config": )" +
            receiver + R"( }, "out": { "type": "WsSender", "config": )" + sender + R"( } },
       "pipeline": { "order": ["in", "source", "sink", "out"],
-        "connections": [ { "in.received": "sink.items" }, { "source.bytes": "out.send" },
+        "connections": [ { "in.received": "sink.items" }, { "source.packets": "out.send" },
                          { "in.link": "out.link" } ] } })";
 }
 
@@ -899,7 +900,7 @@ TEST_F(WebSocketNodes, client_node_talks_to_server_node)
                              std::to_string(port) + R"(, "retry_frames": 1 } },
       "client_out": { "type": "WsSender" } },
       "pipeline": { "order": ["in", "client_in", "source", "sink", "client_out"],
-        "connections": [ { "in.received": "sink.items" }, { "source.bytes": "client_out.send" },
+        "connections": [ { "in.received": "sink.items" }, { "source.packets": "client_out.send" },
                          { "client_in.link": "client_out.link" } ] } })";
 
     FakeClock clock;

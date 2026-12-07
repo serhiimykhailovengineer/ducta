@@ -192,6 +192,15 @@
 #define DUCTA_NETWORK_WEBSOCKET 1
 #endif
 
+#ifndef DUCTA_NETWORK_SHM
+#if (defined(__linux__) || defined(__APPLE__) || defined(_WIN32)) && \
+    !defined(ESP_PLATFORM) && !defined(ARDUINO_ARCH_ESP8266) && !defined(ARDUINO_ARCH_ESP32)
+#define DUCTA_NETWORK_SHM 1
+#else
+#define DUCTA_NETWORK_SHM 0
+#endif
+#endif
+
 // Bytes of each of the two buffers (receive, send) of one WebSocket connection; the longest
 // message and the longest handshake must fit (embedded backend; the standard backend grows them)
 #ifndef DUCTA_WS_BUFFER_BYTES
@@ -208,6 +217,22 @@
 // inside the node with the embedded backend
 #ifndef DUCTA_MAX_WS_CLIENTS
 #define DUCTA_MAX_WS_CLIENTS DUCTA_PROFILE_VALUE(2, 1)
+#endif
+
+// ========== Serialization (see ducta/Serialization) ==========
+
+// Bytes of one serialized message (CDR) of a serializer node. Only the embedded backend is
+// limited by it: the standard backend grows the buffer as needed
+#ifndef DUCTA_MAX_SERIALIZED_BYTES
+#define DUCTA_MAX_SERIALIZED_BYTES DUCTA_PROFILE_VALUE(512, 128)
+#endif
+
+#ifndef DUCTA_MCAP_MAX_CHANNELS
+#define DUCTA_MCAP_MAX_CHANNELS DUCTA_PROFILE_VALUE(32, 8)
+#endif
+
+#ifndef DUCTA_MCAP_FRAME_BYTES
+#define DUCTA_MCAP_FRAME_BYTES DUCTA_PROFILE_VALUE(8192, 1024)
 #endif
 
 // ========== The same capacities in the whole program ==========
@@ -263,11 +288,15 @@ constexpr uint64_t capacities_signature = signature_of(
     DUCTA_ENABLE_LOGGING,
     DUCTA_MAX_LOG_SINKS,
     DUCTA_LOG_MESSAGE_LENGTH,
+    DUCTA_MAX_SERIALIZED_BYTES,
+    DUCTA_MCAP_MAX_CHANNELS,
+    DUCTA_MCAP_FRAME_BYTES,
     DUCTA_MAX_DATAGRAM_BYTES,
     DUCTA_TCP_BUFFER_BYTES,
     DUCTA_RECEIVE_BUFFER_BYTES,
     DUCTA_MAX_RECEIVED_PER_FRAME,
     DUCTA_NETWORK_WEBSOCKET,
+    DUCTA_NETWORK_SHM,
     DUCTA_WS_BUFFER_BYTES,
     DUCTA_MAX_WS_CLIENTS);
 

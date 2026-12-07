@@ -130,6 +130,119 @@ to nothing, their arguments are not evaluated, and the logger does nothing; crea
 under `#if DUCTA_ENABLE_LOGGING` so that they are not compiled in either. The logger is not
 thread-safe yet.
 
+### Serialization (CDR)
+
+`ducta/Serialization/` turns node outputs into messages that transport nodes (an MCAP file,
+UDP, serial, ...) send or store. Values are encoded in CDR (XCDR1, little endian, the encoding of
+ROS 2 messages) with a ROS 2 `.msg` schema, which tools such as Lichtblick and Foxglove decode.
+A type becomes serializable with a `Serializer<T>` specialization:
+
+```cpp
+#include "ducta/Serialization/SerializerNode.hpp"
+
+template <>
+struct ducta::Serialization::Serializer<Messages::Channels>
+{
+    static StringView name()
+    {
+        return "autopilot/msg/Channels";
+    }
+    static StringView schema()
+    {
+        return "float32 aileron\nfloat32 elevator\nfloat32 throttle\nfloat32 rudder\nfloat32[8] aux\n";
+    }
+    static void serialize(CdrWriter& writer, Messages::Channels const& value)
+    {
+        writer.write(value.aileron);
+        writer.write(value.elevator);
+        writer.write(value.throttle);
+        writer.write(value.rudder);
+        writer.write(value.aux);   // fixed array: float32[8]
+    }
+};
+
+DUCTA_DECLARE_SERIALIZER_NODE(CdrChannels, Messages::Channels);
+```
+
+```json
+"cdr_channels": { "type": "CdrChannels", "config": { "topic": "channels" } }
+{ "channel_mapping.channels": "cdr_channels.value" }
+```
+
+Each new value of the input `value` is emitted as the event `SerializedMessage` (topic, schema,
+sequence, start time of the frame, CDR bytes) to every node handling it. `CdrWriter` writes
+primitives, strings, enumerations, fixed arrays, sequences (`write_sequence`, `write_bytes`),
+`builtin_interfaces/Time` (`write_time`) and nested types with a `Serializer`. With the embedded
+backend a message has at most `DUCTA_MAX_SERIALIZED_BYTES` (a larger one is dropped and logged);
+the standard backend has no limit.
+
+A node gets the start time of the frame if it has `iterate(Chrono::TimestampUS)` instead of
+`iterate()`; it is the same for every node of the frame.
+
+### McapPacker
+
+`McapPacker` puts CDR messages into packets of complete MCAP records. Put it after the
+serializer nodes and before `Sender`. Connect the `packets` output to the `send` input
+of `Sender`.
+
+```cpp
+#include "ducta/Serialization/McapPacker.hpp"
+#include "ducta/Pipeline/DeclareNode.hpp"
+
+DECLARE_NODE(McapPacker, ducta::Serialization::McapPacker);
+```
+
+- `max_packet_bytes` sets the maximum packet size. The default is 1400. The minimum is 64.
+- `announce_interval_ms` sets the time between repeated Schema and Channel records.
+  The default is 1000. Set it to 0 to send these records only with the first message.
+- The embedded backend uses `DUCTA_MCAP_MAX_CHANNELS` and `DUCTA_MCAP_FRAME_BYTES`.
+  Their default values are 32 and 8192. The MCU profile uses 8 and 1024.
+  Increase `DUCTA_NODE_STORAGE_BYTES` to hold the packer and the other nodes if you use
+  the default static node storage.
+
+At startup, the serializer nodes register their topics and schemas. The packer can start
+only if each announcement fits in a packet and the frame can hold all announcements.
+During operation, the packer drops messages that exceed the packet or frame capacity.
+
+### McapUnpacker
+
+`McapUnpacker` reads a stream of MCAP records. Put it after a `Receiver` and connect the
+receiver's `received` output to the unpacker's `received` input.
+
+```cpp
+#include "ducta/Serialization/McapUnpacker.hpp"
+#include "ducta/Pipeline/DeclareNode.hpp"
+
+DECLARE_NODE(McapUnpacker, ducta::Serialization::McapUnpacker);
+```
+
+The unpacker keeps the Schema and Channel records. It joins parts of a TCP record that
+arrive in different frames. It emits a `SerializedMessage` event for each Message record
+with a known channel and schema. The event timestamp is the publish time in microseconds.
+The embedded backend uses `DUCTA_MCAP_MAX_CHANNELS` for the tables and
+`DUCTA_MCAP_FRAME_BYTES` for record storage. Increase `DUCTA_NODE_STORAGE_BYTES` if
+necessary to hold the unpacker and the other nodes.
+
+### Visualizator
+
+Visualizator receives the packets from ducta and shows the data in Lichtblick. It can also
+record the data to an MCAP file. See the [Visualizator setup and test instructions](tools/visualizator/README.md).
+
+### Shared memory
+
+Use `protocol: "shm"` on Linux, macOS, or Windows to send data between programs on the same
+computer. Set the same `name` in the sender and each receiver. Use one sender per name.
+Set `capacity` on the sender to a power of two in bytes. The default is 1 MiB.
+
+The sender writes one ring entry for each item in `send`.
+Each entry, with its size field and padding, uses at most half the ring. Each reader has its
+own position. If the writer goes more than a full ring ahead, the reader reports the loss
+and starts at the current write position.
+
+The reader checks for a new segment each second. A new writer session starts the reader
+at the current write position. Set `DUCTA_NETWORK_SHM=0` to turn off shared memory.
+Shared memory is off on ESP.
+
 ### Network (UDP, TCP, WebSocket)
 
 The `ducta/Network` module sends and receives data of other programs. `Address` (IPv4) and
@@ -153,8 +266,8 @@ the frame and `Sender` at the end:
 - `Receiver` opens a socket. Its output `received` is the list of the bytes that came in the
   frame (`Span<Span<uint8_t const> const>`): one item for each UDP datagram, one item for all TCP
   bytes of the frame. Its output `link` gives the socket to a `Sender`.
-- `Sender` sends each new value of its input `send` (`Span<uint8_t const>`) over the socket of
-  its input `link`. With a `protocol` in its configuration it opens its own socket instead.
+- `Sender` sends each item in `send` (`Sender::Packets`) over the socket of its input `link`.
+  To send one packet, give `send` a list with one item. Set `protocol` to open a socket on the sender.
 
 One socket in both directions (the usual case, for example MAVLink with ArduPilot SITL):
 
@@ -173,7 +286,7 @@ DECLARE_NODE(Sender, ducta::Network::Sender);
 },
 "pipeline": {
   "order": ["in", "decoder", "encoder", "out"],
-  "connections": [ { "in.received": "decoder.bytes" }, { "encoder.bytes": "out.send" },
+  "connections": [ { "in.received": "decoder.bytes" }, { "encoder.packets": "out.send" },
                    { "in.link": "out.link" } ]
 }
 ```
@@ -237,6 +350,56 @@ WebSocket (RFC 6455):
 - `init()` returns an error if the host has no address or the port is not free. A host name is
   resolved in `init()` (on a microcontroller, connect the WiFi first). On the Arduino backend
   `TCPSocket::connect()` waits until the connection is ready or has failed.
+
+### Serialization (CDR)
+
+`ducta/Serialization/` turns node outputs into messages that transport nodes (an MCAP file,
+UDP, serial, ...) send or store. Values are encoded in CDR (XCDR1, little endian, the encoding of
+ROS 2 messages) with a ROS 2 `.msg` schema, which tools such as Lichtblick and Foxglove decode.
+A type becomes serializable with a `Serializer<T>` specialization:
+
+```cpp
+#include "ducta/Serialization/SerializerNode.hpp"
+
+template <>
+struct ducta::Serialization::Serializer<Messages::Channels>
+{
+    static StringView name()
+    {
+        return "autopilot/msg/Channels";
+    }
+    static StringView schema()
+    {
+        return "float32 aileron\nfloat32 elevator\nfloat32 throttle\nfloat32 rudder\nfloat32[8] aux\n";
+    }
+    static void serialize(CdrWriter& writer, Messages::Channels const& value)
+    {
+        writer.write(value.aileron);
+        writer.write(value.elevator);
+        writer.write(value.throttle);
+        writer.write(value.rudder);
+        writer.write(value.aux);   // fixed array: float32[8]
+    }
+};
+
+DUCTA_DECLARE_SERIALIZER_NODE(CdrChannels, Messages::Channels);
+```
+
+```json
+"cdr_channels": { "type": "CdrChannels", "config": { "topic": "channels" } }
+{ "channel_mapping.channels": "cdr_channels.value" }
+```
+
+Each new value of the input `value` is emitted as the event `SerializedMessage` (topic, schema,
+sequence, start time of the frame, CDR bytes) to every node handling it. `CdrWriter` writes
+primitives, strings, enumerations, fixed arrays, sequences (`write_sequence`, `write_bytes`),
+`builtin_interfaces/Time` (`write_time`) and nested types with a `Serializer`. With the embedded
+backend a message has at most `DUCTA_MAX_SERIALIZED_BYTES` (a larger one is dropped and logged);
+the standard backend has no limit.
+
+A node gets the start time of the frame if it has `iterate(Chrono::TimestampUS)` instead of
+`iterate()`; it is the same for every node of the frame.
+
 
 ## Developing Ducta
 

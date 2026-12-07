@@ -122,6 +122,8 @@ public:
 
     /*
      * @brief Perform an iteration of the node
+     * @param timestamp The start time of the frame, the same for every node of the frame; passed
+     * to the node if it has iterate(Chrono::TimestampUS), otherwise iterate() is called
      * @return Expected<bool, Error>: true if iteration was successful and should continue
      * iteration, false if iteration should stop, or an Error if iteration failed
      */

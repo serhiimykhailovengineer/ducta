@@ -4,6 +4,7 @@ add_executable(${TARGET_NAME}
     AddressTest.cpp
     UDPSocketTest.cpp
     ReceiverSenderTest.cpp
+    ShmTest.cpp
     TCPSocketTest.cpp
     WebSocketTest.cpp
 )
@@ -27,3 +28,6 @@ if (NOT DUCTA_WS_HANDSHAKE_TIMEOUT_MS)
 endif()
 
 gtest_discover_tests(${TARGET_NAME})
+
+add_executable(VisualizatorSender VisualizatorSender.cpp)
+target_link_libraries(VisualizatorSender PRIVATE ducta::ducta)

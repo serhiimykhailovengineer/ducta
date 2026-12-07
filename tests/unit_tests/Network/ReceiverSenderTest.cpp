@@ -46,9 +46,11 @@ inline int source_count = 0;
 
 struct ByteSource
 {
-    IO::TOutput<Span<uint8_t const>> bytes;
+    IO::TOutput<Sender::Packets> single;
+    IO::TOutput<Receiver::Received> packets;
     int frame = 0; // wider than the payload byte: it does not wrap
     uint8_t buffer[2] = {0xCD, 0};
+    Span<uint8_t const> items[3] = {{buffer, 2}, {buffer, 1}, {buffer + 1, 1}};
 
     void init()
     {
@@ -60,7 +62,8 @@ struct ByteSource
         if (frame <= source_count)
         {
             buffer[1] = static_cast<uint8_t>(frame);
-            bytes.set(Span<uint8_t const>{buffer, sizeof(buffer)});
+            single.set(Sender::Packets{items, 1});
+            packets.set(Sender::Packets{items, 3});
         }
     }
     void release()
@@ -120,7 +123,7 @@ struct Driver
 
 } // namespace NetTest
 
-DEFINE_NODE_OUTPUTS(NetTest::ByteSource, ("bytes", bytes));
+DEFINE_NODE_OUTPUTS(NetTest::ByteSource, ("single", single), ("packets", packets));
 DEFINE_NODE_INPUTS(NetTest::ListSink, ("items", items));
 DECLARE_NODE(NetSource, NetTest::ByteSource);
 DECLARE_NODE(NetSink, NetTest::ListSink);
@@ -132,11 +135,13 @@ namespace {
 using namespace NetTest;
 
 /* in (Receiver) -> sink; source -> out (Sender); in.link -> out.link (if shared) */
-std::string pipeline(std::string const& receiver, std::string const& sender, bool shared = true)
+std::string pipeline(std::string const& receiver, std::string const& sender, bool shared = true,
+                     bool send_packets = false)
 {
     std::string nodes = R"("source": { "type": "NetSource" }, "sink": { "type": "NetSink" })";
     std::string order = R"("source")";
-    std::string connections = R"({ "source.bytes": "out.send" })";
+    std::string connections = send_packets ? R"({ "source.packets": "out.send" })" :
+                                            R"({ "source.single": "out.send" })";
     if (!receiver.empty())
     {
         nodes += R"(, "in": { "type": "NetReceiver", "config": )" + receiver + " }";
@@ -268,15 +273,39 @@ protected:
 
 // ---------- UDP ----------
 
+TEST_F(NetworkNodes, sender_sends_each_packet_in_a_separate_datagram)
+{
+    UDPSocket peer;
+    ASSERT_TRUE(peer.bind(loopback(0)));
+    source_count = 1;
+
+    FakeClock clock;
+    DuctaEngine<> engine{clock};
+    ASSERT_TRUE(configure(engine, pipeline("", config("udp", "127.0.0.1", peer.local_address()->port(), 0),
+                                           false, true)));
+    std::vector<Bytes> datagrams;
+    Driver driver{[&](int) {
+        Bytes bytes;
+        Address from;
+        if (read_datagram(peer, bytes, from))
+        {
+            datagrams.push_back(bytes);
+        }
+        return datagrams.size() == 3;
+    }, 100};
+    EXPECT_EQ(engine.run(driver), EXIT_SUCCESS);
+    EXPECT_EQ(datagrams, (std::vector<Bytes>{{0xCD, 1}, {0xCD}, {1}}));
+}
+
 TEST_F(NetworkNodes, udp_datagrams_of_one_frame_come_as_one_list)
 {
+    UDPSocket peer;
+    ASSERT_TRUE(peer.bind(loopback(0)));
     uint16_t const port = free_udp_port();
     FakeClock clock;
     DuctaEngine<> engine{clock};
     ASSERT_TRUE(configure(engine, pipeline(config("udp", "", 0, port), "{}")));
 
-    UDPSocket peer;
-    ASSERT_TRUE(peer.bind(loopback(0)));
     Driver driver{[&](int frame) {
         if (frame == 1)
         {
@@ -298,14 +327,14 @@ TEST_F(NetworkNodes, udp_datagrams_of_one_frame_come_as_one_list)
 
 TEST_F(NetworkNodes, udp_more_datagrams_than_the_list_takes_come_in_the_next_frames)
 {
+    UDPSocket peer;
+    ASSERT_TRUE(peer.bind(loopback(0)));
     uint16_t const port = free_udp_port();
     FakeClock clock;
     DuctaEngine<> engine{clock};
     ASSERT_TRUE(configure(engine, pipeline(config("udp", "", 0, port), "{}")));
 
     size_t const count = DUCTA_MAX_RECEIVED_PER_FRAME * 2 + 1;
-    UDPSocket peer;
-    ASSERT_TRUE(peer.bind(loopback(0)));
     Driver driver{[&](int frame) {
         if (frame == 1)
         {
@@ -387,6 +416,8 @@ TEST_F(NetworkNodes, udp_link_sends_from_the_port_of_the_receiver)
 
 TEST_F(NetworkNodes, udp_link_without_host_answers_to_the_last_sender)
 {
+    UDPSocket peer;
+    ASSERT_TRUE(peer.bind(loopback(0)));
     uint16_t const port = free_udp_port();
     source_count = 1000;
 
@@ -394,8 +425,6 @@ TEST_F(NetworkNodes, udp_link_without_host_answers_to_the_last_sender)
     DuctaEngine<> engine{clock};
     ASSERT_TRUE(configure(engine, pipeline(config("udp", "", 0, port), "{}")));
 
-    UDPSocket peer;
-    ASSERT_TRUE(peer.bind(loopback(0)));
     Bytes answer;
     Driver driver{[&](int frame) {
         if (frame == 5)

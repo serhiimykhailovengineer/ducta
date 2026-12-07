@@ -478,3 +478,67 @@ TEST(NodeTests, emitted_event_reaches_exact_typed_handler_via_node_ref)
     EXPECT_EQ(consumer.calls, 1);
     EXPECT_EQ(consumer.last, 5);
 }
+
+TEST(NodeTests, iterate_with_timestamp_gets_the_timestamp)
+{
+    struct TimedNode
+    {
+        Chrono::TimestampUS received{-1};
+
+        void init()
+        {
+        }
+
+        void iterate(Chrono::TimestampUS timestamp)
+        {
+            received = timestamp;
+        }
+
+        void release()
+        {
+        }
+    } node_instance;
+
+    Pipeline::NodeRef node_ref{node_instance};
+
+    auto result = node_ref.iterate(Chrono::TimestampUS{1234});
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(*result);
+    EXPECT_EQ(node_instance.received, Chrono::TimestampUS{1234});
+}
+
+TEST(NodeTests, iterate_with_timestamp_is_preferred_and_may_return_a_result)
+{
+    struct BothIterates
+    {
+        int plain_calls = 0;
+        Chrono::TimestampUS received{-1};
+
+        void init()
+        {
+        }
+
+        void iterate()
+        {
+            ++plain_calls;
+        }
+
+        Expected<bool, Error> iterate(Chrono::TimestampUS timestamp)
+        {
+            received = timestamp;
+            return false;
+        }
+
+        void release()
+        {
+        }
+    } node_instance;
+
+    Pipeline::NodeRef node_ref{node_instance};
+
+    auto result = node_ref.iterate(Chrono::TimestampUS{42});
+    ASSERT_TRUE(result);
+    EXPECT_FALSE(*result);
+    EXPECT_EQ(node_instance.received, Chrono::TimestampUS{42});
+    EXPECT_EQ(node_instance.plain_calls, 0);
+}

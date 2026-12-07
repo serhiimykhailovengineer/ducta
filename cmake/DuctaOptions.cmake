@@ -41,6 +41,13 @@ if (NOT "${DUCTA_NETWORK_WEBSOCKET}" STREQUAL "" AND NOT "${DUCTA_NETWORK_WEBSOC
     message(FATAL_ERROR "DUCTA_NETWORK_WEBSOCKET must be 0, 1 or empty, got '${DUCTA_NETWORK_WEBSOCKET}'")
 endif()
 
+set(DUCTA_NETWORK_SHM "" CACHE STRING
+    "Shared memory in the Receiver and Sender nodes: 1, 0, or empty for the platform default")
+set_property(CACHE DUCTA_NETWORK_SHM PROPERTY STRINGS "" 0 1)
+if (NOT "${DUCTA_NETWORK_SHM}" STREQUAL "" AND NOT "${DUCTA_NETWORK_SHM}" MATCHES "^[01]$")
+    message(FATAL_ERROR "DUCTA_NETWORK_SHM must be 0, 1 or empty, got '${DUCTA_NETWORK_SHM}'")
+endif()
+
 # ducta_capacity_option(<NAME> <DESCRIPTION>): empty keeps the profile's value
 macro(ducta_capacity_option NAME DESCRIPTION)
     set(${NAME} "" CACHE STRING "${DESCRIPTION} (empty: the profile's value)")
@@ -90,6 +97,11 @@ ducta_capacity_option(DUCTA_WS_BUFFER_BYTES "Bytes of each buffer of one WebSock
 ducta_capacity_option(DUCTA_MAX_WS_CLIENTS "Clients of a WebSocket server at the same time")
 ducta_capacity_option(DUCTA_WS_HANDSHAKE_TIMEOUT_MS "Milliseconds that a WebSocket client has to finish the opening handshake")
 
+# Serialization
+ducta_capacity_option(DUCTA_MAX_SERIALIZED_BYTES "Bytes of one serialized message of a serializer node (embedded backend)")
+ducta_capacity_option(DUCTA_MCAP_MAX_CHANNELS "Channels in an MCAP stream (embedded backend)")
+ducta_capacity_option(DUCTA_MCAP_FRAME_BYTES "Bytes of MCAP records in one frame (embedded backend)")
+
 # Compile definitions of the options, added to ducta::ducta
 set(DUCTA_OPTION_DEFINITIONS)
 if (DUCTA_CAPACITY_PROFILE STREQUAL "mcu")
@@ -111,6 +123,9 @@ endif()
 if (NOT "${DUCTA_NETWORK_WEBSOCKET}" STREQUAL "")
     list(APPEND DUCTA_OPTION_DEFINITIONS DUCTA_NETWORK_WEBSOCKET=${DUCTA_NETWORK_WEBSOCKET})
 endif()
+if (NOT "${DUCTA_NETWORK_SHM}" STREQUAL "")
+    list(APPEND DUCTA_OPTION_DEFINITIONS DUCTA_NETWORK_SHM=${DUCTA_NETWORK_SHM})
+endif()
 foreach(option IN LISTS DUCTA_CAPACITY_OPTIONS)
     list(APPEND DUCTA_OPTION_DEFINITIONS ${option}=${${option}})
 endforeach()
@@ -127,6 +142,9 @@ if (NOT "${DUCTA_LOG_LEVEL}" STREQUAL "")
 endif()
 if (NOT "${DUCTA_NETWORK_WEBSOCKET}" STREQUAL "")
     message(STATUS "  DUCTA_NETWORK_WEBSOCKET = ${DUCTA_NETWORK_WEBSOCKET}")
+endif()
+if (NOT "${DUCTA_NETWORK_SHM}" STREQUAL "")
+    message(STATUS "  DUCTA_NETWORK_SHM = ${DUCTA_NETWORK_SHM}")
 endif()
 foreach(option IN LISTS DUCTA_CAPACITY_OPTIONS)
     message(STATUS "  ${option} = ${${option}}")

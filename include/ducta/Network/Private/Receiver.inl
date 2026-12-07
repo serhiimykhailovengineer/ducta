@@ -29,6 +29,7 @@ inline Expected<void, Error> Receiver::init()
     settings.path = StringView{m_config.path.data(), m_config.path.size()};
     settings.subprotocol = StringView{m_config.subprotocol.data(), m_config.subprotocol.size()};
     settings.name = StringView{"Receiver"};
+    settings.segment = StringView{m_config.name.data(), m_config.name.size()};
     return Private::open_transport(m_transport, settings);
 }
 
@@ -49,7 +50,7 @@ inline void Receiver::iterate()
         received.set(m_inbox.pieces());
     }
 
-    link.set(transport);
+    link.set(m_config.protocol == "shm" ? nullptr : transport);
 }
 
 inline void Receiver::release()

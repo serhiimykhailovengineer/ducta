@@ -38,6 +38,9 @@ inline Expected<void, Error> Sender::init()
     settings.path = StringView{m_config.path.data(), m_config.path.size()};
     settings.subprotocol = StringView{m_config.subprotocol.data(), m_config.subprotocol.size()};
     settings.name = StringView{"Sender"};
+    settings.segment = StringView{m_config.name.data(), m_config.name.size()};
+    settings.ring_capacity = m_config.capacity;
+    settings.shm_writer = true;
     return Private::open_transport(m_transport, settings);
 }
 
@@ -59,6 +62,11 @@ inline void Sender::iterate()
     {
         return;
     }
+    auto const packet_list = send.value();
+    if (packet_list.empty())
+    {
+        return;
+    }
 
     Link* const target = own != nullptr ? own : m_link;
     if (target == nullptr)
@@ -70,7 +78,11 @@ inline void Sender::iterate()
         }
         return;
     }
-    target->send(send.value(), m_config.format == "text" ? Link::Format::Text : Link::Format::Binary);
+    auto const format = m_config.format == "text" ? Link::Format::Text : Link::Format::Binary;
+    for (auto const& packet : packet_list)
+    {
+        target->send(packet, format);
+    }
 }
 
 inline void Sender::release()

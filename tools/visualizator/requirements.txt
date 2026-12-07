@@ -1,0 +1,2 @@
+foxglove-sdk==0.31.0
+mcap==1.6.0

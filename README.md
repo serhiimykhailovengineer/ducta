@@ -243,7 +243,43 @@ The reader checks for a new segment each second. A new writer session starts the
 at the current write position. Set `DUCTA_NETWORK_SHM=0` to turn off shared memory.
 Shared memory is off on ESP.
 
+### Stream
+
+The `ducta::Stream` module contains the `Reader` and `Writer` contracts and the
+`ReaderNode` and `WriterNode` nodes. The nodes connect packet lists to the pipeline.
+
+For a byte stream, the provider gives the reader a view of the available bytes and a function
+that consumes them. `read(buffer)` reads up to the size of the buffer. `read_until(buffer, '\n')`
+reads up to the delimiter or the end of the buffer. It consumes the delimiter and reports when
+it found it. The delimiter is not copied. If more bytes are necessary, keep the partial result
+and read again. For HTTP header lines, use `read_until(buffer, "\r\n")`. The provider keeps
+an incomplete delimiter and includes it with the next available bytes. The calls do not wait.
+A reader that only provides packets reports an error for these byte operations.
+
 ### Network (UDP, TCP, WebSocket)
+
+#### Shared UDP socket with node dependencies
+
+`UDPNode` owns the socket. `ReaderNode` gets its `Reader` contract and gives packets on
+`data`. `WriterNode` gets its `Writer` contract and writes the packets from its `data` input.
+List the provider names in constructor order in `dependencies`.
+
+```json
+{
+  "nodes": {
+    "udp": { "type": "UDPNode", "config": { "local_port": 14560 } },
+    "rx": { "type": "ReaderNode", "dependencies": ["udp"], "config": {} },
+    "tx": { "type": "WriterNode", "dependencies": ["udp"], "config": {} }
+  },
+  "pipeline": { "order": ["udp", "rx", "tx"] }
+}
+```
+
+Register the three types with `DECLARE_NODE`. Put each provider before its consumers in
+`pipeline.order`. The factory checks the dependency count, provider names, and contracts
+before it constructs each consumer. After configuration, the application can get a
+contract by name with `engine.get_node<ducta::Stream::Writer>("udp")`. The returned
+contract is valid until the engine clears or replaces the nodes.
 
 The `ducta/Network` module sends and receives data of other programs. `Address` (IPv4) and
 `UDPSocket` and `TCPSocket` are classes that you can also use without a node. The socket backend comes from the

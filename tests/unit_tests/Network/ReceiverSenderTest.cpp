@@ -14,6 +14,9 @@
 #include "ducta/IO/TOutput.hpp"
 #include "ducta/Network/Receiver.hpp"
 #include "ducta/Network/Sender.hpp"
+#include "ducta/Stream/ReaderNode.hpp"
+#include "ducta/Network/UDPNode.hpp"
+#include "ducta/Stream/WriterNode.hpp"
 #include "ducta/Pipeline/DeclareNode.hpp"
 
 using namespace ducta;
@@ -129,6 +132,9 @@ DECLARE_NODE(NetSource, NetTest::ByteSource);
 DECLARE_NODE(NetSink, NetTest::ListSink);
 DECLARE_NODE(NetReceiver, ducta::Network::Receiver);
 DECLARE_NODE(NetSender, ducta::Network::Sender);
+DECLARE_NODE(UDPNode, ducta::Network::UDPNode);
+DECLARE_NODE(ReaderNode, ducta::Stream::ReaderNode);
+DECLARE_NODE(WriterNode, ducta::Stream::WriterNode);
 
 namespace {
 
@@ -672,5 +678,85 @@ TEST_F(NetworkNodes, sender_config_rules)
         EXPECT_FALSE(configure(engine, pipeline("", c.config), &messages)) << c.config;
         ASSERT_EQ(messages.size(), 1u) << c.config;
         EXPECT_NE(messages[0].find(c.message), std::string::npos) << messages[0];
+    }
+}
+
+TEST_F(NetworkNodes, reader_and_writer_use_the_same_udp_node)
+{
+    UDPSocket peer;
+    ASSERT_TRUE(peer.bind(loopback(0)));
+    auto const port = free_udp_port();
+    FakeClock clock;
+    DuctaEngine<> engine{clock};
+    std::string const json = R"({
+        "nodes": {
+            "rx": {"type": "ReaderNode", "dependencies": ["udp"], "config": {}},
+            "tx": {"type": "WriterNode", "dependencies": ["udp"], "config": {}},
+            "udp": {"type": "UDPNode", "config": {"local_port": )" + std::to_string(port) + R"(}},
+            "sink": {"type": "NetSink"},
+            "source": {"type": "NetSource"}
+        },
+        "pipeline": {
+            "order": ["udp", "rx", "source", "sink", "tx"],
+            "connections": [{"rx.data": "sink.items"}, {"source.single": "tx.data"}]
+        }
+    })";
+    ASSERT_TRUE(configure(engine, json));
+    EXPECT_TRUE(engine.get_node<Stream::Reader>("udp"));
+    EXPECT_TRUE(engine.get_node<Stream::Writer>("udp"));
+    EXPECT_FALSE(engine.get_node<Stream::Writer>("rx"));
+    EXPECT_FALSE(engine.get_node<Stream::Writer>("missing"));
+
+    source_count = 100;
+    Bytes reply;
+    Driver driver{[&](int frame) {
+        if (frame == 1)
+        {
+            send_datagram(peer, {7, 8}, loopback(port));
+        }
+        Address from;
+        if (read_datagram(peer, reply, from))
+        {
+            EXPECT_EQ(from.port(), port);
+            return !sink_lists.empty();
+        }
+        return false;
+    }, 100};
+    EXPECT_EQ(engine.run(driver), EXIT_SUCCESS);
+    EXPECT_EQ(joined(), (Bytes{7, 8}));
+    ASSERT_EQ(reply.size(), 2u);
+    EXPECT_EQ(reply[0], 0xCD);
+}
+
+TEST_F(NetworkNodes, configuration_rejects_bad_dependencies)
+{
+    struct Case
+    {
+        char const* nodes;
+        char const* order;
+        char const* diagnostic;
+    };
+    Case const cases[] = {
+        {R"("rx": {"type": "ReaderNode"})", R"("rx")", "expected 1 node dependencies"},
+        {R"("rx": {"type": "ReaderNode", "dependencies": ["udp"]})", R"("rx")", "unknown dependency node"},
+        {R"("rx": {"type": "ReaderNode", "dependencies": ["sink"]}, "sink": {"type": "NetSink"})",
+         R"("sink", "rx")", "does not provide the contract"},
+        {R"("rx": {"type": "ReaderNode", "dependencies": ["tx"]}, "tx": {"type": "WriterNode", "dependencies": ["rx"]})",
+         R"("rx", "tx")", "dependency cycle"},
+        {R"("rx": {"type": "ReaderNode", "dependencies": ["udp"]}, "udp": {"type": "UDPNode", "config": {"local_port": 1}})",
+         R"("rx", "udp")", "must precede node"},
+    };
+
+    for (auto const& item : cases)
+    {
+        FakeClock clock;
+        DuctaEngine<> engine{clock};
+        std::string const json = std::string{R"({"nodes": {)"} + item.nodes +
+                                 R"(}, "pipeline": {"order": [)" + item.order + "]}}";
+        std::vector<std::string> messages;
+        EXPECT_FALSE(configure(engine, json, &messages));
+        ASSERT_FALSE(messages.empty());
+        EXPECT_NE(messages.front().find(item.diagnostic), std::string::npos) << messages.front();
+        EXPECT_EQ(engine.node_manager().size(), 0u);
     }
 }

@@ -24,6 +24,8 @@ void SerializerNode<T>::init()
 {
     m_sequence = 0;
     m_overflow_reported = false;
+    registration(ChannelRegistration{
+        StringView{m_config.topic.data(), m_config.topic.size()}, Serializer<T>::name(), Serializer<T>::schema()});
 }
 
 template <class T>

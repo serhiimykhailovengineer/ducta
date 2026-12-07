@@ -24,6 +24,7 @@
  *   the link sends each message to all clients.
  *   Each WebSocket message (text or binary, joined if it came in fragments) is one item.
  *   subprotocol: the client asks for it; the server accepts it if the client asks for it.
+ * - "shm": read one entry per item from the shared memory segment with the configured name.
  *
  * Limits of one frame: DUCTA_MAX_RECEIVED_PER_FRAME items. With the embedded backend the items
  * have at most DUCTA_RECEIVE_BUFFER_BYTES together, and a datagram is read only if
@@ -79,6 +80,9 @@ struct ReceiverConfig
 
     /* WebSocket: subprotocol that the client asks for and the server accepts (empty: none) */
     String<DUCTA_CONFIG_MAX_STRING_LENGTH> subprotocol;
+
+    /* Shared memory segment name */
+    String<DUCTA_CONFIG_MAX_STRING_LENGTH> name;
 };
 
 class Receiver
@@ -86,7 +90,7 @@ class Receiver
 public:
     using Config = ReceiverConfig;
 
-    /* One item: one datagram (UDP) or the bytes of the frame (TCP) */
+    /* One item: one UDP datagram, one WebSocket message, one SHM entry, or the TCP bytes */
     using Received = Span<Span<uint8_t const> const>;
 
 public:
@@ -120,12 +124,16 @@ DEFINE_CONFIG(ducta::Network::ReceiverConfig,
     ("local_port", local_port),
     ("retry_frames", retry_frames),
     ("path", path),
-    ("subprotocol", subprotocol)
+    ("subprotocol", subprotocol),
+    ("name", name)
 );
 
 DEFINE_CONFIG_RULES(ducta::Network::ReceiverConfig,
-    ("protocol", config.protocol == "udp" || config.protocol == "tcp" || config.protocol == "ws",
-     "must be udp, tcp or ws"),
+    ("protocol", config.protocol == "udp" || config.protocol == "tcp" || config.protocol == "ws" ||
+                     (DUCTA_NETWORK_SHM && config.protocol == "shm"),
+     "must be udp, tcp or ws, or shm when available"),
+    ("name", config.protocol != "shm" || ducta::Network::Private::valid_shm_name(config.name),
+     "shm requires a valid segment name"),
     ("port", config.host.empty() || config.port != 0, "must not be 0 when host is set"),
     ("local_port", config.protocol != "udp" || !config.host.empty() || config.local_port != 0,
      "udp: set local_port to receive, or host and port to send first"),

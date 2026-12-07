@@ -2,7 +2,7 @@
  * @file Sender.hpp
  * @brief Node that sends raw bytes over UDP or TCP
  *
- * Put the node at the end of the frame. The bytes of each new value of the input `send` go:
+ * Put the node at the end of the frame. The node sends each item in the input `send`:
  * - over the socket of a Receiver node, if the input `link` is connected and the configuration
  *   has no protocol (the usual case for a connection in both directions);
  * - over the own socket of the node, if the configuration has a protocol (the input `link` is
@@ -11,15 +11,16 @@
  *     DECLARE_NODE(Sender, ducta::Network::Sender);
  *
  *     "out": { "type": "Sender" }
- *     { "encoder.bytes": "out.send" }, { "in.link": "out.link" }
+ *     { "encoder.packets": "out.send" }, { "in.link": "out.link" }
  *
  *     "telemetry": { "type": "Sender", "config": { "protocol": "udp", "host": "192.168.1.20", "port": 14555 } }
  *
  * Own socket:
- * - "udp": a datagram for each value, to host:port (from local_port; 0: the system selects it);
+ * - "udp": a datagram for each item, to host:port (from local_port; 0: the system selects it);
  * - "tcp" with host and port: connect to the server (again retry_frames frames after a failure);
  * - "tcp" with local_port: listen and send to the client that is connected;
- * - "ws": as "tcp", each value is one WebSocket message (a server sends it to all clients).
+ * - "ws": as "tcp", each item is one WebSocket message (a server sends it to all clients).
+ * - "shm": each item is one entry in the shared memory segment with the configured name.
  * format ("binary" or "text") is the kind of the WebSocket messages, also over the link; the bytes
  * of a text message must be UTF-8.
  * The node reads and drops the bytes that come to its own socket.
@@ -75,16 +76,21 @@ struct SenderConfig
 
     /* WebSocket: kind of the messages, "binary" (empty) or "text" */
     String<DUCTA_CONFIG_MAX_STRING_LENGTH> format;
+
+    /* Shared memory segment name and ring capacity in bytes */
+    String<DUCTA_CONFIG_MAX_STRING_LENGTH> name;
+    uint32_t capacity = 1024 * 1024;
 };
 
 class Sender
 {
 public:
     using Config = SenderConfig;
+    using Packets = Span<Span<uint8_t const> const>;
 
 public:
-    /* Bytes to send */
-    IO::TInput<Span<uint8_t const> const&> send;
+    /* Packets to send */
+    IO::TInput<Packets const&> send;
 
     /* Socket of a Receiver node */
     IO::TInput<Link* const&> link;
@@ -115,13 +121,20 @@ DEFINE_CONFIG(ducta::Network::SenderConfig,
     ("retry_frames", retry_frames),
     ("path", path),
     ("subprotocol", subprotocol),
-    ("format", format)
+    ("format", format),
+    ("name", name),
+    ("capacity", capacity)
 );
 
 DEFINE_CONFIG_RULES(ducta::Network::SenderConfig,
     ("protocol", config.protocol.empty() || config.protocol == "udp" || config.protocol == "tcp" ||
-                     config.protocol == "ws",
-     "must be empty (send over the link), udp, tcp or ws"),
+                     config.protocol == "ws" || (DUCTA_NETWORK_SHM && config.protocol == "shm"),
+     "must be empty (send over the link), udp, tcp, ws, or shm when available"),
+    ("name", config.protocol != "shm" || ducta::Network::Private::valid_shm_name(config.name),
+     "shm requires a valid segment name"),
+    ("capacity", config.protocol != "shm" ||
+                     (config.capacity != 0 && (config.capacity & (config.capacity - 1)) == 0),
+     "shm capacity must be a power of two"),
     ("format", config.format.empty() || config.format == "binary" || config.format == "text",
      "must be binary or text"),
     ("protocol", !config.protocol.empty() || (config.host.empty() && config.local_port == 0),

@@ -35,6 +35,7 @@
 #include "ducta/Pipeline/DeclareNode.hpp"
 
 #include "ducta/Serialization/CdrWriter.hpp"
+#include "ducta/Serialization/ChannelRegistration.hpp"
 #include "ducta/Serialization/SerializedMessage.hpp"
 #include "ducta/Serialization/Serializer.hpp"
 
@@ -58,6 +59,7 @@ public:
 public:
     IO::TInput<T const&> value;
     IO::TEvent<SerializedMessage> message;
+    IO::TEvent<ChannelRegistration> registration;
 
 public:
     explicit SerializerNode(Config const& config);
@@ -103,7 +105,9 @@ struct ducta::IO::NodeEventsTraits<ducta::Serialization::SerializerNode<T>>
         ducta::Serialization::SerializerNode<T>& node)
     {
         return ::ducta::makeMap<::ducta::StringView, ::ducta::IO::EventRef, DUCTA_MAX_NODE_PORTS>(
-            ::ducta::pair<::ducta::StringView, ::ducta::IO::EventRef>{"message", ::ducta::IO::EventRef{node.message}});
+            ::ducta::pair<::ducta::StringView, ::ducta::IO::EventRef>{"message", ::ducta::IO::EventRef{node.message}},
+            ::ducta::pair<::ducta::StringView, ::ducta::IO::EventRef>{"registration",
+                ::ducta::IO::EventRef{node.registration}});
     }
 };
 

@@ -5,9 +5,15 @@
 
 namespace ducta {
 namespace Stream {
-
-inline Writer::Writer(void* object, void (*write)(void*, Span<uint8_t const>)) noexcept
-    : m_object(object), m_write(write)
+template <class Node>
+    requires ducta::MutableProvider<Node, Writer> && requires(Node& node, Span<uint8_t const> packet) {
+        { node.write(packet) } -> std::same_as<void>;
+    }
+Writer::Writer(Node& node) noexcept
+    : m_object{&node}
+    , m_write{+[](void* object, Span<uint8_t const> packet) {
+        static_cast<Node*>(object)->write(packet);
+    }}
 {
 }
 

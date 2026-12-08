@@ -60,6 +60,12 @@ public:
     template <class T, class... Args>
     T* construct(Args&&... args)
     {
+        return construct_with_contracts<T>(ContractList<>{}, ::ducta::forward<Args>(args)...);
+    }
+
+    template <class T, class... Contracts, class... Args>
+    T* construct_with_contracts(ContractList<Contracts...> contracts, Args&&... args)
+    {
         void* memory = allocate(sizeof(T), alignof(T));
         if (memory == nullptr)
         {
@@ -79,7 +85,7 @@ public:
 #else
         node = ::new (memory) T(::ducta::forward<Args>(args)...);
 #endif
-        adopt(NodeRef{*node}, node, alignof(T), &Private::destroy_node<T>);
+        adopt(NodeRef{*node, contracts}, node, alignof(T), &Private::destroy_node<T>);
         return node;
     }
 

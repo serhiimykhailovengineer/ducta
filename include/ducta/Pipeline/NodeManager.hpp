@@ -46,6 +46,7 @@ struct NodeSpec
     NodeName type;
     /* Configuration of the node; an invalid PropNode (no "config") means defaults */
     Configuration::PropNode config;
+    Vector<NodeName, DUCTA_MAX_NODE_PORTS> dependencies;
 };
 
 /*
@@ -120,47 +121,26 @@ public:
         clear();
         size_t const errors = diagnostics.error_count();
 
-        for (auto const& entry : config.nodes)
-        {
-            StringView const name{entry.first.data(), entry.first.size()};
-            NodeSpec const& spec = entry.second;
-            StringView const type{spec.type.data(), spec.type.size()};
-            CreateNodeFn create = m_factory->find(type);
-            if (create == nullptr)
-            {
-                diagnostics.errorf(spec.config, "unknown node type '{}' of node '{}'", type, name);
-                continue;
-            }
+        auto construct = [&](StringView name, CreateNodeFn create, Configuration::PropNode config_node,
+                             CreationContext const& context) {
             Slot slot{*this, name};
-            size_t const errors_before = diagnostics.error_count();
+            return create(slot, config_node, context, diagnostics);
+        };
+        bool ok = false;
 #if defined(__cpp_exceptions)
-            try
-            {
-                create(slot, spec.config, diagnostics);
-            }
-            catch (std::exception const& e)
-            {
-                DUCTA_LOG_ERROR("Constructor of node '{}' ({}) failed: {}", name, type, e.what());
-                // A node constructor threw: keep the all-or-nothing guarantee
-                clear();
-                throw;
-            }
-            catch (...)
-            {
-                DUCTA_LOG_ERROR("Constructor of node '{}' ({}) failed: unknown exception", name, type);
-                clear();
-                throw;
-            }
-#else
-            create(slot, spec.config, diagnostics);
-#endif
-            if (diagnostics.error_count() == errors_before)
-            {
-                DUCTA_LOG_DEBUG("Node '{}' created, type '{}'", name, type);
-            }
+        try
+        {
+            ok = m_factory->create_all(config.nodes, m_nodes, construct, diagnostics);
         }
-
-        if (diagnostics.error_count() != errors)
+        catch (...)
+        {
+            clear();
+            throw;
+        }
+#else
+        ok = m_factory->create_all(config.nodes, m_nodes, construct, diagnostics);
+#endif
+        if (!ok || diagnostics.error_count() != errors)
         {
             clear();
             return false;
@@ -240,7 +220,7 @@ private:
 } // namespace Pipeline
 } // namespace ducta
 
-DEFINE_CONFIG(ducta::Pipeline::NodeSpec, ("type", type), ("config", config));
+DEFINE_CONFIG(ducta::Pipeline::NodeSpec, ("type", type), ("config", config), ("dependencies", dependencies));
 
 template <>
 struct ducta::Configuration::ConfigRules<ducta::Pipeline::NodeSpec>

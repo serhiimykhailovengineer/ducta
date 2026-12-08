@@ -1,6 +1,7 @@
 #ifndef DUCTA_STREAM_READER_HPP
 #define DUCTA_STREAM_READER_HPP
 
+#include "ducta/Core/Concepts.hpp"
 #include "ducta/Core/Types/Integers.hpp"
 #include "ducta/Core/Types/Span.hpp"
 #include "ducta/Core/Types/StringView.hpp"
@@ -19,15 +20,20 @@ public:
     using PeekBytes = Span<uint8_t const> (*)(void*);
     using ConsumeBytes = void (*)(void*, size_t);
 
+    template <class Node>
+        requires ducta::MutableProvider<Node, Reader> &&
+            (requires(Node& node) { { node.read() } -> std::same_as<Reader::Packets>; } ||
+             requires(Node& node, size_t count) {
+                 { node.peek() } -> std::same_as<Span<uint8_t const>>;
+                 { node.consume(count) } -> std::same_as<void>;
+             })
+    explicit Reader(Node& node) noexcept;
+
     struct ReadUntilResult
     {
         size_t bytes_read;
         bool delimiter_found;
     };
-
-    Reader(void* object, ReadPackets read_packets) noexcept;
-    /* Peek gives a contiguous view of ready bytes. Later views keep bytes that were not consumed. */
-    Reader(void* object, PeekBytes peek, ConsumeBytes consume, ReadPackets read_packets = nullptr) noexcept;
 
     /* The provider owns the packet bytes. */
     Packets read() const;

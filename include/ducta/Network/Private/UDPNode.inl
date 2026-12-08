@@ -39,7 +39,7 @@ inline void UDPNode::release()
     m_inbox.clear();
 }
 
-inline Stream::Reader::Packets UDPNode::read() const
+inline UDPNode::Packets UDPNode::read() const
 {
     return m_packets;
 }
@@ -51,37 +51,6 @@ inline void UDPNode::write(Span<uint8_t const> packet)
 
 } // namespace Network
 
-namespace Pipeline {
-
-template <>
-struct NodeContracts<Network::UDPNode>
-{
-    using types = ContractList<Stream::Writer, Stream::Reader>;
-};
-
-template <>
-struct ContractAdapter<Network::UDPNode, Stream::Writer>
-{
-    static Stream::Writer make(Network::UDPNode& node)
-    {
-        return Stream::Writer{&node, +[](void* object, Span<uint8_t const> packet) {
-            static_cast<Network::UDPNode*>(object)->write(packet);
-        }};
-    }
-};
-
-template <>
-struct ContractAdapter<Network::UDPNode, Stream::Reader>
-{
-    static Stream::Reader make(Network::UDPNode& node)
-    {
-        return Stream::Reader{&node, +[](void* object) {
-            return static_cast<Network::UDPNode*>(object)->read();
-        }};
-    }
-};
-
-} // namespace Pipeline
 } // namespace ducta
 
 #endif // DUCTA_NETWORK_UDP_NODE_INL

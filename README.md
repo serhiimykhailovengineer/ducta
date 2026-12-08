@@ -4,7 +4,7 @@
 
 Ducta — modular C++ data-flow framework for connecting and executing computational nodes.
 
-Header-only, C++17. Two backends: `std` (standard library, Boost, fmt) and `etl` (Embedded
+Header-only, C++20. Two backends: `std` (standard library, Boost, fmt) and `etl` (Embedded
 Template Library: fixed capacities, no heap, works with `-fno-exceptions`).
 
 ## Using Ducta in a project
@@ -84,7 +84,7 @@ checked by `test_package/`.
 ; platformio.ini
 lib_deps = https://github.com/serhiimykhailovengineer/ducta.git#v0.2.1
 build_unflags = -std=gnu++11 -std=gnu++14
-build_flags = -std=gnu++17 -I include    ; include/ducta_config.hpp, for the libraries too
+build_flags = -std=gnu++20 -I include    ; include/ducta_config.hpp, for the libraries too
 ```
 
 PlatformIO selects the embedded backend and installs ETL. A complete program (STM32, ESP32,
@@ -275,11 +275,34 @@ List the provider names in constructor order in `dependencies`.
 }
 ```
 
-Register the three types with `DECLARE_NODE`. Put each provider before its consumers in
-`pipeline.order`. The factory checks the dependency count, provider names, and contracts
-before it constructs each consumer. After configuration, the application can get a
-contract by name with `engine.get_node<ducta::Stream::Writer>("udp")`. The returned
-contract is valid until the engine clears or replaces the nodes.
+Give the factory one catalog of contracts for the application. During registration, the
+factory checks which contracts can be constructed from a reference to the node.
+
+```cpp
+ducta::Pipeline::NodeFactory factory;
+auto const contracts = ducta::Pipeline::ContractList<ducta::Stream::Reader, ducta::Stream::Writer>{};
+factory.register_type<ducta::Network::UDPNode>("UDPNode", contracts);
+factory.register_type<ducta::Stream::ReaderNode>("ReaderNode", contracts);
+factory.register_type<ducta::Stream::WriterNode>("WriterNode", contracts);
+ducta::DuctaEngine<> engine{clock, factory};
+```
+
+For packets, `Reader` requires `read()` to return a packet list. For a byte stream, it
+requires `peek()` to return a byte span and `consume(size_t)` to return void.
+`Writer` requires `write(Span<uint8_t const>)` to return void.
+
+Put each provider before its consumers in
+`pipeline.order`. The factory sorts the dependency graph before it constructs any node.
+It rejects missing providers and cycles at this step. Then it checks the dependency count and
+the registered contract types before it constructs any node. After configuration, the
+application can get a contract by name:
+
+```cpp
+ducta::Optional<ducta::Stream::Writer> writer;
+auto result = engine.get_node("udp", writer);
+```
+
+The contract is valid until the engine clears or replaces the nodes.
 
 The `ducta/Network` module sends and receives data of other programs. `Address` (IPv4) and
 `UDPSocket` and `TCPSocket` are classes that you can also use without a node. The socket backend comes from the
@@ -439,7 +462,7 @@ A node gets the start time of the frame if it has `iterate(Chrono::TimestampUS)`
 
 ## Developing Ducta
 
-Requirements: CMake ≥ 3.25, Conan 2, a C++17 compiler, and [just](https://github.com/casey/just) (optional).
+Requirements: CMake ≥ 3.25, Conan 2, a C++20 compiler, and [just](https://github.com/casey/just) (optional).
 
 The framework supports two backends. Each has a Release and a Debug CMake preset, built into `build/<preset>`:
 

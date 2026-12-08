@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <type_traits>
+
 #include "ducta/Stream/Reader.hpp"
+#include "ducta/Stream/Writer.hpp"
 
 using namespace ducta;
 using namespace ducta::Stream;
@@ -14,17 +17,28 @@ struct Source
     size_t ready = bytes.size();
     size_t position = 0;
 
-    Reader reader()
+    Span<uint8_t const> peek() const
     {
-        return Reader{
-            this,
-            +[](void* object) -> Span<uint8_t const> {
-                auto& source = *static_cast<Source*>(object);
-                return source.bytes.subspan(source.position, source.ready - source.position);
-            },
-            +[](void* object, size_t count) { static_cast<Source*>(object)->position += count; }};
+        return bytes.subspan(position, ready - position);
     }
+
+    void consume(size_t count)
+    {
+        position += count;
+    }
+
 };
+
+struct BadSignatures
+{
+    int read() const;
+    int write(Span<uint8_t const>);
+    Span<uint8_t const> peek();
+};
+
+static_assert(std::is_constructible_v<Reader, Source&>);
+static_assert(!std::is_constructible_v<Reader, BadSignatures&>);
+static_assert(!std::is_constructible_v<Writer, BadSignatures&>);
 
 } // namespace
 
@@ -32,7 +46,7 @@ TEST(StreamReaderTest, read_is_limited_by_the_output_and_available_bytes)
 {
     Source source;
     source.ready = 3;
-    auto reader = source.reader();
+    Reader reader{source};
     uint8_t output[2] = {};
     auto const first = reader.read(output);
     ASSERT_TRUE(first);
@@ -53,7 +67,7 @@ TEST(StreamReaderTest, read_is_limited_by_the_output_and_available_bytes)
 TEST(StreamReaderTest, read_until_consumes_the_delimiter)
 {
     Source source;
-    auto reader = source.reader();
+    Reader reader{source};
     uint8_t output[2] = {};
     auto const line = reader.read_until(output, '\n');
     ASSERT_TRUE(line);
@@ -73,7 +87,7 @@ TEST(StreamReaderTest, read_until_can_continue_when_more_bytes_arrive)
 {
     Source source;
     source.ready = 1;
-    auto reader = source.reader();
+    Reader reader{source};
     uint8_t output[3] = {};
     auto const first = reader.read_until(output, '\n');
     ASSERT_TRUE(first);
@@ -91,7 +105,11 @@ TEST(StreamReaderTest, read_until_can_continue_when_more_bytes_arrive)
 
 TEST(StreamReaderTest, byte_read_reports_an_error_for_a_packet_reader)
 {
-    Reader reader{nullptr, +[](void*) -> Reader::Packets { return {}; }};
+    struct PacketSource
+    {
+        Reader::Packets read() const { return {}; }
+    } source;
+    Reader reader{source};
     uint8_t output[1] = {};
     EXPECT_FALSE(reader.read(output));
     EXPECT_FALSE(reader.read_until(output, '\n'));
@@ -104,7 +122,7 @@ TEST(StreamReaderTest, http_header_line_ends_with_crlf_across_reads)
     Source source;
     source.bytes = {reinterpret_cast<uint8_t const*>(headers), sizeof(headers) - 1};
     source.ready = header.size() + 1;
-    auto reader = source.reader();
+    Reader reader{source};
     uint8_t output[15] = {};
 
     auto const first = reader.read_until(output, "\r\n");
@@ -134,7 +152,7 @@ TEST(StreamReaderTest, a_delimiter_prefix_is_data_if_the_next_byte_differs)
     Source source;
     source.bytes = {bytes, sizeof(bytes)};
     source.ready = 1;
-    auto reader = source.reader();
+    Reader reader{source};
     uint8_t output[2] = {};
     auto const first = reader.read_until(output, "\r\n");
     ASSERT_TRUE(first);

@@ -66,7 +66,7 @@ target_include_directories(ducta
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_compile_features(ducta INTERFACE cxx_std_17)
+target_compile_features(ducta INTERFACE cxx_std_20)
 if (DUCTA_USE_EMBEDDED_BACKEND)
     target_compile_definitions(ducta INTERFACE DUCTA_USE_EMBEDDED_BACKEND)
 else()

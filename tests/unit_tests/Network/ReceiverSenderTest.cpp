@@ -25,6 +25,7 @@ using namespace ducta::Network;
 namespace NetTest {
 
 using Bytes = std::vector<uint8_t>;
+using StreamContracts = Pipeline::ContractList<Stream::Reader, Stream::Writer>;
 
 struct FakeClock
 {
@@ -132,7 +133,6 @@ DECLARE_NODE(NetSource, NetTest::ByteSource);
 DECLARE_NODE(NetSink, NetTest::ListSink);
 DECLARE_NODE(NetReceiver, ducta::Network::Receiver);
 DECLARE_NODE(NetSender, ducta::Network::Sender);
-DECLARE_NODE(UDPNode, ducta::Network::UDPNode);
 DECLARE_NODE(ReaderNode, ducta::Stream::ReaderNode);
 DECLARE_NODE(WriterNode, ducta::Stream::WriterNode);
 
@@ -687,7 +687,9 @@ TEST_F(NetworkNodes, reader_and_writer_use_the_same_udp_node)
     ASSERT_TRUE(peer.bind(loopback(0)));
     auto const port = free_udp_port();
     FakeClock clock;
-    DuctaEngine<> engine{clock};
+    Pipeline::NodeFactory factory{Pipeline::NodeFactory::instance()};
+    factory.register_type<UDPNode>("UDPNode", StreamContracts{});
+    DuctaEngine<> engine{clock, factory};
     std::string const json = R"({
         "nodes": {
             "rx": {"type": "ReaderNode", "dependencies": ["udp"], "config": {}},
@@ -706,6 +708,11 @@ TEST_F(NetworkNodes, reader_and_writer_use_the_same_udp_node)
     EXPECT_TRUE(engine.get_node<Stream::Writer>("udp"));
     EXPECT_FALSE(engine.get_node<Stream::Writer>("rx"));
     EXPECT_FALSE(engine.get_node<Stream::Writer>("missing"));
+    Optional<Stream::Writer> writer;
+    EXPECT_TRUE(engine.get_node("udp", writer));
+    EXPECT_TRUE(writer);
+    EXPECT_FALSE(engine.get_node("rx", writer));
+    EXPECT_FALSE(writer);
 
     source_count = 100;
     Bytes reply;
@@ -750,7 +757,9 @@ TEST_F(NetworkNodes, configuration_rejects_bad_dependencies)
     for (auto const& item : cases)
     {
         FakeClock clock;
-        DuctaEngine<> engine{clock};
+        Pipeline::NodeFactory factory{Pipeline::NodeFactory::instance()};
+        factory.register_type<UDPNode>("UDPNode", StreamContracts{});
+        DuctaEngine<> engine{clock, factory};
         std::string const json = std::string{R"({"nodes": {)"} + item.nodes +
                                  R"(}, "pipeline": {"order": [)" + item.order + "]}}";
         std::vector<std::string> messages;

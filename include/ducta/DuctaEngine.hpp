@@ -146,6 +146,7 @@ public:
             clear();
             return false;
         }
+        size_t const errors = diagnostics.error_count();
         // Only for a pipeline that will run: nodes it never runs are probably a mistake
         for (auto const& entry : config.nodes)
         {
@@ -154,7 +155,30 @@ public:
             {
                 diagnostics.warningf(
                     entry.second.config, "node '{}' is not in pipeline order and never runs", name);
+                continue;
             }
+            for (auto const& dependency : entry.second.dependencies)
+            {
+                StringView const provider{dependency.data(), dependency.size()};
+                for (auto const& item : config.pipeline.order)
+                {
+                    StringView const ordered{item.data(), item.size()};
+                    if (ordered == provider)
+                    {
+                        break;
+                    }
+                    if (ordered == name)
+                    {
+                        diagnostics.errorf(entry.second.config, "dependency '{}' must precede node '{}'", provider, name);
+                        break;
+                    }
+                }
+            }
+        }
+        if (diagnostics.error_count() != errors)
+        {
+            clear();
+            return false;
         }
 
         m_configured = true;
@@ -231,6 +255,34 @@ public:
     Pipeline::Nodes& nodes() noexcept
     {
         return m_node_manager.nodes();
+    }
+
+    template <class Contract>
+    Expected<Contract, Error> get_node(StringView name) const
+    {
+        Optional<Contract> contract;
+        auto const result = get_node(name, contract);
+        if (!result)
+        {
+            return Unexpected<Error>{result.error()};
+        }
+        return ::ducta::move(*contract);
+    }
+
+    template <class Contract>
+    Expected<void, Error> get_node(StringView name, Optional<Contract>& contract) const
+    {
+        contract.reset();
+        auto const node = m_node_manager.nodes().get_node(name);
+        if (!node)
+        {
+            return Unexpected<Error>{Error{"Unknown node"}};
+        }
+        if (!node->node.resolve_contract(Pipeline::ContractRequest{contract}))
+        {
+            return Unexpected<Error>{Error{"The node does not provide the contract"}};
+        }
+        return {};
     }
 
     Pipeline::NodeManager<Storage> const& node_manager() const noexcept

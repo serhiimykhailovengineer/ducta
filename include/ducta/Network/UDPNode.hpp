@@ -4,9 +4,6 @@
 #include "ducta/Configuration/DefineConfig.hpp"
 #include "ducta/Core/Types/String.hpp"
 #include "ducta/Network/Private/UDPTransport.hpp"
-#include "ducta/Stream/Reader.hpp"
-#include "ducta/Stream/Writer.hpp"
-#include "ducta/Pipeline/NodeContracts.hpp"
 
 namespace ducta {
 namespace Network {
@@ -18,11 +15,12 @@ struct UDPNodeConfig
     uint16_t local_port = 0;
 };
 
-/* Owns one UDP socket. Put this node before its readers and writers. */
+/* Owns one UDP socket. */
 class UDPNode
 {
 public:
     using Config = UDPNodeConfig;
+    using Packets = Span<Span<uint8_t const> const>;
 
     explicit UDPNode(Config const& config);
     Expected<void, Error> init();
@@ -30,14 +28,14 @@ public:
     void release();
 
     /* The returned bytes are valid until the next call to iterate() or release(). */
-    Stream::Reader::Packets read() const;
+    Packets read() const;
     void write(Span<uint8_t const> packet);
 
 private:
     Config m_config;
     Private::UDPTransport m_transport;
     Private::Inbox m_inbox;
-    Stream::Reader::Packets m_packets;
+    Packets m_packets;
 };
 
 } // namespace Network

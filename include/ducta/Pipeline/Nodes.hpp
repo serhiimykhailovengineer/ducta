@@ -35,8 +35,12 @@ public:
         m_nodes.insert(::ducta::pair<NodeName, NodeRef>(::ducta::move(node_name), NodeRef(node)));
     }
 
-    Optional<NodeInfo> get_node(::ducta::StringView name)
+    Optional<NodeInfo> get_node(::ducta::StringView name) const
     {
+        if (name.size() > NodeName{}.max_size())
+        {
+            return {};
+        }
         auto it = m_nodes.find(NodeName{name});
         if (it != m_nodes.end())
         {

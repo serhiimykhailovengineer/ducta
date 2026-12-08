@@ -76,7 +76,7 @@ class DuctaConan(ConanFile):
             self.test_requires("gtest/1.17.0")
 
     def validate(self):
-        check_min_cppstd(self, 17)
+        check_min_cppstd(self, 20)
 
     def generate(self):
         # Used by the CMake presets of Ducta (develop=True)

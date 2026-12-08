@@ -75,6 +75,11 @@ TEST(NodeTests, iterable_non_copy_non_move_node_test)
 {
     struct NonCopyNonMoveNode
     {
+        NonCopyNonMoveNode(int number, float fraction, char const* text)
+            : a(number), b(fraction), c(text)
+        {
+        }
+
         NonCopyNonMoveNode(NonCopyNonMoveNode const&) = delete;
         NonCopyNonMoveNode(NonCopyNonMoveNode&&) noexcept = delete;
 
@@ -105,6 +110,11 @@ TEST(NodeTests, non_iterable_non_copy_non_move_node_test)
 {
     struct NonCopyNonMoveNode
     {
+        NonCopyNonMoveNode(int number, float fraction, char const* text)
+            : a(number), b(fraction), c(text)
+        {
+        }
+
         NonCopyNonMoveNode(NonCopyNonMoveNode const&) = delete;
         NonCopyNonMoveNode(NonCopyNonMoveNode&&) noexcept = delete;
 

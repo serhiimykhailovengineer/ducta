@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 #include "ducta/Configuration/Configuration.hpp"
 #include "ducta/Pipeline/NodeManager.hpp"
@@ -403,3 +404,141 @@ TEST(HeapNodeStorageTest, memory_of_a_throwing_constructor_is_freed)
 }
 #endif
 #endif
+
+TYPED_TEST(NodeManagerTest, invalid_dependency_graph_stops_before_construction)
+{
+    for (char const* dependency : {"b", "missing"})
+    {
+        std::string const json = R"({ "nodes": {
+            "a": {"type": "Gain", "config": {"gain": 2.5}},
+            "b": {"type": "Plain", "dependencies": [")" + std::string{dependency} + R"("]}
+        } })";
+        auto const tree = loadTree(json.c_str());
+        Diagnostics diagnostics;
+        NodeManager<TypeParam> manager;
+
+        EXPECT_FALSE(manager.configure(tree, diagnostics));
+        EXPECT_EQ(manager.size(), 0u);
+        EXPECT_DOUBLE_EQ(TestNodes::GainNode::last_gain, 0.0);
+    }
+}
+
+namespace {
+
+struct PlanContract {};
+
+struct PlanNode
+{
+    PlanNode() = default;
+    bool init() { return true; }
+    void release() {}
+};
+
+struct PlanJoin
+{
+    PlanJoin(PlanContract, PlanContract) {}
+    bool init() { return true; }
+    void release() {}
+};
+
+} // namespace
+
+template <>
+struct ducta::Pipeline::ContractAdapter<PlanNode, PlanContract>
+{
+    static PlanContract make(PlanNode&) { return {}; }
+};
+
+struct PlanStep
+{
+    explicit PlanStep(PlanContract) {}
+    bool init() { return true; }
+    void release() {}
+};
+
+template <>
+struct ducta::Pipeline::NodeDependencies<PlanStep>
+{
+    using types = ContractList<PlanContract>;
+};
+
+template <>
+struct ducta::Pipeline::ContractAdapter<PlanStep, PlanContract>
+{
+    static PlanContract make(PlanStep&) { return {}; }
+};
+
+template <>
+struct ducta::Pipeline::NodeDependencies<PlanJoin>
+{
+    using types = ContractList<PlanContract, PlanContract>;
+};
+
+TEST(NodeCreationPlanTest, providers_come_before_consumers_and_are_created_once)
+{
+    auto const tree = loadTree(R"({ "nodes": {
+        "a": {"type": "Join", "dependencies": ["middle", "leaf"]},
+        "b": {"type": "Step", "dependencies": ["leaf"]},
+        "middle": {"type": "Step", "dependencies": ["leaf"]},
+        "leaf": {"type": "Leaf"}
+    } })");
+    Diagnostics diagnostics;
+    NodeManagerConfig config;
+    ASSERT_TRUE(decode(tree.root(), config, diagnostics));
+    Nodes nodes;
+    std::vector<std::string> order;
+    auto create = [&](StringView name, CreateNodeFn, PropNode, CreationContext const&) {
+        order.push_back(str(name));
+        return true;
+    };
+
+    NodeFactory factory;
+    factory.register_type<PlanNode, PlanContract>("Leaf");
+    factory.register_type<PlanStep, PlanContract>("Step");
+    factory.register_type<PlanJoin>("Join");
+    EXPECT_TRUE(factory.create_all(config.nodes, nodes, create, diagnostics));
+    EXPECT_EQ(order, (std::vector<std::string>{"leaf", "middle", "a", "b"}));
+}
+
+TYPED_TEST(NodeManagerTest, an_incompatible_contract_stops_before_construction)
+{
+    auto const tree = loadTree(R"({ "nodes": {
+        "a": {"type": "Gain", "config": {"gain": 2.5}},
+        "b": {"type": "Step", "dependencies": ["a"]}
+    } })");
+    Diagnostics diagnostics;
+    NodeFactory factory;
+    factory.register_type<TestNodes::GainNode>("Gain");
+    factory.register_type<PlanStep, PlanContract>("Step");
+    NodeManager<TypeParam> manager{factory};
+
+    EXPECT_FALSE(manager.configure(tree, diagnostics));
+    ASSERT_EQ(diagnostics.error_count(), 1u);
+    EXPECT_NE(str(diagnostics[0].message).find("does not provide the contract"), std::string::npos);
+    EXPECT_EQ(manager.size(), 0u);
+    EXPECT_DOUBLE_EQ(TestNodes::GainNode::last_gain, 0.0);
+}
+
+TYPED_TEST(NodeManagerTest, registrations_of_one_type_can_provide_different_contracts)
+{
+    auto const tree = loadTree(R"({ "nodes": {
+        "provider": {"type": "Provider"},
+        "plain": {"type": "NoContracts"}
+    } })");
+    Diagnostics diagnostics;
+    NodeFactory factory;
+    factory.register_type<PlanNode, PlanContract>("Provider");
+    factory.register_type<PlanNode>("NoContracts");
+    NodeManager<TypeParam> manager{factory};
+    ASSERT_TRUE(manager.configure(tree, diagnostics));
+
+    auto const provider = manager.nodes().get_node("provider");
+    auto const plain = manager.nodes().get_node("plain");
+    ASSERT_TRUE(provider);
+    ASSERT_TRUE(plain);
+    Optional<PlanContract> contract;
+    EXPECT_FALSE(plain->node.resolve_contract(ContractRequest{contract}));
+    EXPECT_FALSE(contract);
+    EXPECT_TRUE(provider->node.resolve_contract(ContractRequest{contract}));
+    EXPECT_TRUE(contract);
+}

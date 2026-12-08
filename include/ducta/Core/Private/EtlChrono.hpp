@@ -14,6 +14,8 @@
 #ifndef DUCTA_CORE_PRIVATE_ETL_CHRONO_HPP
 #define DUCTA_CORE_PRIVATE_ETL_CHRONO_HPP
 
+#include <compare>
+
 #include "ducta/Core/Config.hpp"
 
 #include "ducta/Core/ETLProfile.hpp"

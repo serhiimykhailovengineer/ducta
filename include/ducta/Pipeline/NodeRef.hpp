@@ -10,6 +10,7 @@
 #include "ducta/IO/OutputRef.hpp"
 
 #include "ducta/Pipeline/Private/NodeIterate.hpp"
+#include "ducta/Pipeline/Private/ContractLookup.hpp"
 
 #include "ducta/Core/Types/Error.hpp"
 #include "ducta/Core/Types/Expected.hpp"
@@ -41,9 +42,10 @@ private:
 
         Vector<::ducta::Private::TypeId, DUCTA_MAX_NODE_PORTS> (*get_event_ids)(void*);
         Expected<bool, Error> (*send_event)(void*, ::ducta::Private::TypeId, void*);
+        bool (*resolve_contract)(void*, ContractRequest const&);
     };
 
-    template <class T>
+    template <class T, class... Contracts>
     static const VTable& vt_for()
     {
         static const VTable vt = {
@@ -89,11 +91,20 @@ private:
                 static const auto table =
                     Private::make_event_table<NodeType>(typename SupportedEventsOf<NodeType>::type{});
                 return Private::call_event(&node, id, event, table);
+            },
+            +[](void* obj, ContractRequest const& request) {
+                using Node = ::ducta::decay_t<T>;
+                return Private::find_contract(*static_cast<Node*>(obj), request, ContractList<Contracts...>{});
             }};
         return vt;
     }
 
 public:
+    bool resolve_contract(ContractRequest const& request) const
+    {
+        return m_vtable->resolve_contract(m_node_obj, request);
+    }
+
     /*
      * @brief Construct a Node from a concrete node type
      * @tparam NodeType The concrete node type
@@ -102,11 +113,12 @@ public:
      */
     template <
         typename NodeType,
+        class... Contracts,
         typename = typename ::ducta::enable_if<
             !::ducta::is_same<typename ::ducta::decay<NodeType>::type, NodeRef>::value>::type>
-    NodeRef(NodeType& node) noexcept
+    NodeRef(NodeType& node, ContractList<Contracts...> = {}) noexcept
         : m_node_obj{&node}
-        , m_vtable{&vt_for<::ducta::decay_t<NodeType>>()}
+        , m_vtable{&vt_for<::ducta::decay_t<NodeType>, Contracts...>()}
     {
     }
 

@@ -7,15 +7,29 @@
 
 namespace ducta {
 namespace Stream {
-
-inline Reader::Reader(void* object, ReadPackets read_packets) noexcept
-    : Reader(object, nullptr, nullptr, read_packets)
+template <class Node>
+    requires ducta::MutableProvider<Node, Reader> &&
+        (requires(Node& node) { { node.read() } -> std::same_as<Reader::Packets>; } ||
+         requires(Node& node, size_t count) {
+             { node.peek() } -> std::same_as<Span<uint8_t const>>;
+             { node.consume(count) } -> std::same_as<void>;
+         })
+Reader::Reader(Node& node) noexcept
+    : m_object(&node)
+    , m_read_packets(nullptr)
 {
-}
-
-inline Reader::Reader(void* object, PeekBytes peek, ConsumeBytes consume, ReadPackets read_packets) noexcept
-    : m_object(object), m_read_packets(read_packets), m_peek(peek), m_consume(consume)
-{
+    if constexpr (requires { { node.read() } -> std::same_as<Packets>; })
+    {
+        m_read_packets = +[](void* object) { return static_cast<Node*>(object)->read(); };
+    }
+    if constexpr (requires(size_t count) {
+        { node.peek() } -> std::same_as<Span<uint8_t const>>;
+        { node.consume(count) } -> std::same_as<void>;
+    })
+    {
+        m_peek = +[](void* object) { return static_cast<Node*>(object)->peek(); };
+        m_consume = +[](void* object, size_t count) { static_cast<Node*>(object)->consume(count); };
+    }
 }
 
 inline Reader::Packets Reader::read() const

@@ -4,8 +4,7 @@
 #include "ducta/Core/Config.hpp"
 
 // With the standard backend in C++20, current() is implemented with std::source_location
-// (and a std::source_location converts implicitly); otherwise (C++17 or the embedded
-// backend) with compiler builtins.
+// (and a std::source_location converts implicitly); otherwise with compiler builtins.
 #if !defined(DUCTA_USE_EMBEDDED_BACKEND) && __cplusplus >= 202002L && defined(__has_include)
 #if __has_include(<source_location>)
 #include <source_location>

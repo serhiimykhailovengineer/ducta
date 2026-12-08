@@ -6,7 +6,6 @@
 #include "ducta/Network/Sender.hpp"
 #include "ducta/Network/UDPNode.hpp"
 #include "ducta/Stream/WriterNode.hpp"
-#include "ducta/Pipeline/NodeRef.hpp"
 #include "ducta/Serialization/CdrWriter.hpp"
 #include "ducta/Serialization/McapPacker.hpp"
 
@@ -61,12 +60,11 @@ int main(int argc, char** argv)
         config.host = "127.0.0.1";
         config.port = static_cast<uint16_t>(std::strtoul(argv[2], nullptr, 10));
         Network::UDPNode udp{config};
-        auto const writer = Pipeline::NodeRef{udp}.get_contract<Stream::Writer>();
-        if (!writer || !udp.init())
+        if (!udp.init())
         {
             return EXIT_FAILURE;
         }
-        Stream::WriterNode sender{*writer};
+        Stream::WriterNode sender{Stream::Writer{udp}};
         auto const result = send_frames(sender, sender.data, [&] { udp.iterate(); });
         udp.release();
         return result;

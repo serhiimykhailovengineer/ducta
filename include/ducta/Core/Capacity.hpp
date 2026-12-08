@@ -169,24 +169,24 @@
 #define DUCTA_MAX_DATAGRAM_BYTES DUCTA_PROFILE_VALUE(1472, 256)
 #endif
 
-// Bytes that a TCP socket of a Receiver or Sender node keeps to send when the system cannot take
+// Bytes that a TCP node keeps to send when the system cannot take
 // them at once (a value of `send` that does not fit in the free space is dropped)
 #ifndef DUCTA_TCP_BUFFER_BYTES
 #define DUCTA_TCP_BUFFER_BYTES DUCTA_PROFILE_VALUE(512, 128)
 #endif
 
-// Bytes that a Receiver node gets in one frame, all items together (embedded backend; the
+// Bytes that a transport node gets in one frame, all items together (embedded backend; the
 // standard backend grows the buffer as needed). Must be at least DUCTA_MAX_DATAGRAM_BYTES
 #ifndef DUCTA_RECEIVE_BUFFER_BYTES
 #define DUCTA_RECEIVE_BUFFER_BYTES DUCTA_PROFILE_VALUE(2048, 512)
 #endif
 
-// Items (datagrams) that a Receiver node gets in one frame; the next ones come in the next frames
+// Items (datagrams) that a transport node gets in one frame; the next ones come in the next frames
 #ifndef DUCTA_MAX_RECEIVED_PER_FRAME
 #define DUCTA_MAX_RECEIVED_PER_FRAME DUCTA_PROFILE_VALUE(16, 4)
 #endif
 
-// 1: the Receiver and Sender nodes can use WebSocket ("ws"); 0: they cannot, and they are smaller
+// 1: WebSocket nodes are available; 0: WebSocket nodes are off
 // (their socket has room for the largest protocol)
 #ifndef DUCTA_NETWORK_WEBSOCKET
 #define DUCTA_NETWORK_WEBSOCKET 1

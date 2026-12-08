@@ -35,14 +35,14 @@ if (NOT "${DUCTA_LOG_LEVEL}" STREQUAL "")
 endif()
 
 set(DUCTA_NETWORK_WEBSOCKET "" CACHE STRING
-    "WebSocket in the Receiver and Sender nodes: 1, 0 (the nodes are smaller), or empty for the default (1)")
+    "WebSocket nodes: 1 to enable, 0 to disable, or empty for the default (1)")
 set_property(CACHE DUCTA_NETWORK_WEBSOCKET PROPERTY STRINGS "" 0 1)
 if (NOT "${DUCTA_NETWORK_WEBSOCKET}" STREQUAL "" AND NOT "${DUCTA_NETWORK_WEBSOCKET}" MATCHES "^[01]$")
     message(FATAL_ERROR "DUCTA_NETWORK_WEBSOCKET must be 0, 1 or empty, got '${DUCTA_NETWORK_WEBSOCKET}'")
 endif()
 
 set(DUCTA_NETWORK_SHM "" CACHE STRING
-    "Shared memory in the Receiver and Sender nodes: 1, 0, or empty for the platform default")
+    "Shared memory nodes: 1 to enable, 0 to disable, or empty for the platform default")
 set_property(CACHE DUCTA_NETWORK_SHM PROPERTY STRINGS "" 0 1)
 if (NOT "${DUCTA_NETWORK_SHM}" STREQUAL "" AND NOT "${DUCTA_NETWORK_SHM}" MATCHES "^[01]$")
     message(FATAL_ERROR "DUCTA_NETWORK_SHM must be 0, 1 or empty, got '${DUCTA_NETWORK_SHM}'")
@@ -90,9 +90,9 @@ ducta_capacity_option(DUCTA_LOG_MESSAGE_LENGTH "Maximum length of a log message 
 
 # Network
 ducta_capacity_option(DUCTA_MAX_DATAGRAM_BYTES "Bytes of one received UDP datagram (embedded backend)")
-ducta_capacity_option(DUCTA_TCP_BUFFER_BYTES "Bytes that a TCP socket of a Receiver or Sender keeps to send")
-ducta_capacity_option(DUCTA_RECEIVE_BUFFER_BYTES "Bytes that a Receiver gets in one frame (embedded backend)")
-ducta_capacity_option(DUCTA_MAX_RECEIVED_PER_FRAME "Items (datagrams) that a Receiver gets in one frame")
+ducta_capacity_option(DUCTA_TCP_BUFFER_BYTES "Maximum bytes in the TCP send buffer")
+ducta_capacity_option(DUCTA_RECEIVE_BUFFER_BYTES "Maximum bytes a transport node receives in one frame (embedded backend)")
+ducta_capacity_option(DUCTA_MAX_RECEIVED_PER_FRAME "Maximum items a transport node receives in one frame")
 ducta_capacity_option(DUCTA_WS_BUFFER_BYTES "Bytes of each buffer of one WebSocket connection (embedded backend)")
 ducta_capacity_option(DUCTA_MAX_WS_CLIENTS "Clients of a WebSocket server at the same time")
 ducta_capacity_option(DUCTA_WS_HANDSHAKE_TIMEOUT_MS "Milliseconds that a WebSocket client has to finish the opening handshake")

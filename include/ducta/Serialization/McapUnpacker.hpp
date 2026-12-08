@@ -12,7 +12,7 @@
 namespace ducta {
 namespace Serialization {
 
-/* Read the MCAP record stream from one Receiver. */
+/* Read the MCAP record stream from one ReaderNode. */
 class McapUnpacker
 {
 public:

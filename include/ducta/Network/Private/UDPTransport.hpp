@@ -1,6 +1,6 @@
 /**
  * @file UDPTransport.hpp
- * @brief Private UDP transport of the Receiver and Sender nodes
+ * @brief Private UDP transport
  *
  * The socket is bound to local_port (0: the system selects a port), thus it receives the
  * datagrams to that port and the replies to the datagrams that it sends. send() goes to the
@@ -21,7 +21,8 @@
 
 #include "ducta/Network/Address.hpp"
 #include "ducta/Network/UDPSocket.hpp"
-#include "ducta/Network/Private/Transport.hpp"
+#include "ducta/Network/Private/Error.hpp"
+#include "ducta/Network/Private/Inbox.hpp"
 
 #include "ducta/Utils/Log.hpp"
 
@@ -39,7 +40,7 @@ static_assert(DUCTA_RECEIVE_BUFFER_BYTES >= DUCTA_MAX_DATAGRAM_BYTES,
 constexpr size_t kMaxReceivedDatagram = 65507;
 #endif
 
-class UDPTransport final : public Transport
+class UDPTransport
 {
 public:
     /*
@@ -69,7 +70,7 @@ public:
         return {};
     }
 
-    void send(Span<uint8_t const> bytes, Link::Format) override
+    void send(Span<uint8_t const> bytes)
     {
         Address const& to = m_destination.valid() ? m_destination : m_peer;
         if (!to.valid())
@@ -87,16 +88,7 @@ public:
         m_drop_reported = false;
     }
 
-    bool connected() const noexcept override
-    {
-        return m_socket.is_open() && (m_destination.valid() || m_peer.valid());
-    }
-
-    void poll() override
-    {
-    }
-
-    void receive(Inbox& inbox) override
+    void receive(Inbox& inbox)
     {
         while (inbox.can_add_piece())
         {
@@ -115,20 +107,7 @@ public:
         }
     }
 
-    void discard() override
-    {
-        uint8_t buffer[16];
-        for (size_t i = 0; i < DUCTA_MAX_RECEIVED_PER_FRAME; ++i)
-        {
-            Optional<size_t> size;
-            if (!read(Span<uint8_t>{buffer, sizeof(buffer)}, size) || !size)
-            {
-                return;
-            }
-        }
-    }
-
-    void close() noexcept override
+    void close() noexcept
     {
         m_socket.close();
     }

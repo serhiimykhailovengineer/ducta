@@ -1,6 +1,6 @@
 /**
  * @file Inbox.hpp
- * @brief Private list of the bytes that a Receiver gets in one frame
+ * @brief Private list of the bytes that a transport node receives in one frame
  *
  * The bytes of all pieces lie one after another in one buffer; the list refers to them.
  * - Embedded backend: the buffer has DUCTA_RECEIVE_BUFFER_BYTES.

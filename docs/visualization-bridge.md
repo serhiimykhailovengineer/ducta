@@ -16,7 +16,7 @@ Visualizator.
  Device (ducta, PC or ESP)                              PC
  +--------------------------------------------+         +--------------------------------------+
  | SerializerNode<A> --+                      |         | tools/visualizator (Python, Docker)        |
- | SerializerNode<B> --+-> McapPacker -> Sender |--UDP-->|  sources -> record parser -+-> live |
+ | SerializerNode<B> --+-> McapPacker -> WriterNode |--UDP-->|  sources -> record parser -+-> live |
  |        ...        --+   (events)  (packets)|--TCP-->|                            |  (8765) |--> Lichtblick
  |                                            |--SHM-->|                            +-> MCAP  |
  +--------------------------------------------+         +--------------------------------------+
@@ -118,7 +118,7 @@ the review) and `Serialization` (branch `feature/cdr-support`). Work on a branch
   Channel and schema ids start at 1.
 - Keeps the records of one frame and gives them in `iterate(Chrono::TimestampUS)` as the output
   `packets`: a list of packets, each at most `max_packet_bytes`.
-- Puts the pipeline after all serializer nodes and before the Sender.
+- Puts the pipeline after all serializer nodes and before the WriterNode.
 - The data of an event is valid only during `OnEvent`: the packer copies it into its buffer.
 
 Configuration:
@@ -140,28 +140,26 @@ Capacities (embedded backend; the standard backend grows its buffers):
 The reverse of the packer, for ducta programs that read such a stream (for example a PC program
 that gets data from an ESP).
 
-- Input `received`: the list output of a `Receiver` (each item: one datagram, the TCP bytes of
+- Input `received`: the list from `ReaderNode.data` (each item: one datagram, the TCP bytes of
   the frame, or one SHM entry).
 - Keeps the Schema and Channel tables of the stream; joins the TCP bytes of a record that came
   in more than one frame.
 - Emits one `SerializedMessage` event for each Message record of a known channel.
 - Not on the critical path of Visualizator: do it after Visualizator works.
 
-### 3.3 Sender: input `send`
+### 3.3 Transport nodes and stream contracts
 
-`Sender` has one data input, `send`, with the type of `Receiver::Received`
-(`Span<Span<uint8_t const> const>`). Connect `McapPacker.packets` to `Sender.send`.
-Each item goes as one datagram (UDP), one write to the stream (TCP), one WebSocket message
-(WS) or one ring entry (SHM). Use `link` to share a socket with a `Receiver`.
+Connect `McapPacker.packets` to `WriterNode.data`. Each item goes as one datagram (UDP),
+one write to the stream (TCP), one WebSocket message, or one ring entry (SHM).
+Use a transport node as the dependency of `WriterNode` or `ReaderNode`. Both can
+use the same UDP, TCP, or WebSocket node to share a socket.
 
-### 3.4 Transport "shm" (module Network)
+### 3.4 Shared memory transport (module Network)
 
-A new protocol for `Receiver` and `Sender`: one writer and any number of readers on the same
-computer. Only Linux, macOS and Windows; not on ESP (`DUCTA_NETWORK_SHM`, default 1 on those
-platforms, 0 on others).
-
-Configuration: `protocol: "shm"`, `name` (new field: the name of the segment), `capacity`
-(new field, Sender only: bytes of the ring; default 1 MiB; a power of two).
+Use one `ShmWriterNode` and any number of `ShmReaderNode` instances on the same computer.
+The nodes are available on Linux, macOS and Windows when `DUCTA_NETWORK_SHM` is enabled.
+Set the same `name` on each node. Set `capacity` on the writer to the ring size in bytes,
+as a power of two. The default is 1 MiB.
 
 Names:
 
@@ -173,7 +171,7 @@ Names:
 `track=False` needs Python 3.13 or later: without it the resource tracker of Python deletes a
 segment that it did not make when Visualizator stops.
 
-The Sender makes the segment (and deletes it in `release()` on POSIX). A Receiver that does not
+The writer makes the segment and deletes it in `release()` on POSIX. A reader that cannot
 find the segment tries again every second.
 
 Layout (little-endian, 64-byte header, then `capacity` bytes of data):
@@ -297,7 +295,7 @@ stream of MCAP records on Linux. The default baud rate is 115200.
 
 ## 6. Order of work
 
-1. Packet lists on the Sender input `send`.
+1. Packet lists on `WriterNode.data`.
 2. McapPacker + its tests + golden file.
 3. Visualizator: parser, UDP and TCP sources, live view, MCAP file, Docker, tests.
 4. SHM in ducta + SHM source in Visualizator + tests.
@@ -309,5 +307,4 @@ stream of MCAP records on Linux. The default baud rate is 115200.
   their definitions after a `====` line (the ROS 2 convention). The serializers of ducta must
   give such complete schemas; Visualizator does not check them.
 - One SHM writer per segment. More writers need more segments.
-- WebSocket from the device directly to Visualizator (`protocol: "ws"` in the Sender) is
-  possible later; UDP, TCP and SHM come first.
+- A WebSocket source in Visualizator can use `WSClientNode` on the device.

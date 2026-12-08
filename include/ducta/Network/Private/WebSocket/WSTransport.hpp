@@ -1,12 +1,6 @@
 /**
  * @file WSTransport.hpp
- * @brief Private WebSocket transports of the Receiver and Sender nodes
- *
- * - WSClientTransport connects to host:port (TCPClientEndpoint: connects again after
- *   retry_frames frames) and does the handshake;
- * - WSServerTransport listens on a port and keeps up to DUCTA_MAX_WS_CLIENTS clients. A message
- *   that the server sends goes to all open clients; the messages of all clients come to the
- *   inbox. When all places are used, a new client waits until a place is free.
+ * @brief WebSocket client and server transports.
  */
 
 #ifndef DUCTA_NETWORK_PRIVATE_WEBSOCKET_WS_TRANSPORT_HPP
@@ -24,7 +18,8 @@
 #include "ducta/Network/Address.hpp"
 #include "ducta/Network/TCPSocket.hpp"
 #include "ducta/Network/Private/TCPTransport.hpp"
-#include "ducta/Network/Private/Transport.hpp"
+#include "ducta/Network/Private/Error.hpp"
+#include "ducta/Network/Private/Inbox.hpp"
 #include "ducta/Network/Private/WebSocket/Connection.hpp"
 
 #include "ducta/Utils/Log.hpp"
@@ -33,7 +28,7 @@ namespace ducta {
 namespace Network {
 namespace Private {
 
-class WSClientTransport final : public Transport
+class WSClientTransport
 {
 public:
     Expected<void, Error> open(WSSettings const& settings, uint32_t retry_frames)
@@ -49,7 +44,7 @@ public:
         return ready;
     }
 
-    void poll() override
+    void poll()
     {
         m_endpoint.poll(m_settings.name);
         TCPSocket* const connection = m_endpoint.connection();
@@ -64,24 +59,19 @@ public:
         }
     }
 
-    void receive(Inbox& inbox) override
+    void receive(Inbox* inbox)
     {
-        m_ws.receive(&inbox);
+        m_ws.receive(inbox);
     }
 
-    void discard() override
-    {
-        m_ws.receive(nullptr);
-    }
-
-    void send(Span<uint8_t const> bytes, Link::Format format) override
+    void send(Span<uint8_t const> bytes, bool text)
     {
         if (!m_ws.is_open())
         {
             report_drop(StringView{"the WebSocket connection is not open"});
             return;
         }
-        if (!m_ws.send(bytes, {}, format == Link::Format::Text))
+        if (!m_ws.send(bytes, {}, text))
         {
             report_drop(StringView{"the send buffer is full"});
             return;
@@ -89,12 +79,7 @@ public:
         m_drop_reported = false;
     }
 
-    bool connected() const noexcept override
-    {
-        return m_ws.is_open();
-    }
-
-    void close() noexcept override
+    void close() noexcept
     {
         m_ws.close_gracefully();
         m_endpoint.release();
@@ -119,7 +104,7 @@ private:
     bool m_drop_reported = false;
 };
 
-class WSServerTransport final : public Transport
+class WSServerTransport
 {
 public:
     Expected<void, Error> open(uint16_t local_port, WSSettings const& settings)
@@ -146,7 +131,7 @@ public:
         return {};
     }
 
-    void poll() override
+    void poll()
     {
         accept_clients();
         for (Client& client : m_clients)
@@ -162,26 +147,18 @@ public:
 
     /* The first client changes in each call, so that a busy client cannot fill the inbox of
      * every frame before the others */
-    void receive(Inbox& inbox) override
+    void receive(Inbox* inbox)
     {
         size_t const count = DUCTA_MAX_WS_CLIENTS;
         for (size_t i = 0; i < count; ++i)
         {
-            m_clients[(m_first + i) % count].ws.receive(&inbox);
+            m_clients[(m_first + i) % count].ws.receive(inbox);
         }
         m_first = (m_first + 1) % count;
     }
 
-    void discard() override
-    {
-        for (Client& client : m_clients)
-        {
-            client.ws.receive(nullptr);
-        }
-    }
-
     /* The message goes to all open clients */
-    void send(Span<uint8_t const> bytes, Link::Format format) override
+    void send(Span<uint8_t const> bytes, bool text)
     {
         bool any = false;
         bool all = true;
@@ -190,7 +167,7 @@ public:
             if (client.ws.is_open())
             {
                 any = true;
-                all = client.ws.send(bytes, {}, format == Link::Format::Text) && all;
+                all = client.ws.send(bytes, {}, text) && all;
             }
         }
         if (!any)
@@ -207,19 +184,7 @@ public:
         }
     }
 
-    bool connected() const noexcept override
-    {
-        for (Client const& client : m_clients)
-        {
-            if (client.ws.is_open())
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void close() noexcept override
+    void close() noexcept
     {
         for (Client& client : m_clients)
         {

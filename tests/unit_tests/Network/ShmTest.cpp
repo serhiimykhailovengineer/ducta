@@ -1,5 +1,5 @@
-#include "ducta/Network/Receiver.hpp"
-#include "ducta/Network/Sender.hpp"
+#include "ducta/Network/ShmReaderNode.hpp"
+#include "ducta/Network/ShmWriterNode.hpp"
 
 #if DUCTA_NETWORK_SHM
 
@@ -10,8 +10,9 @@
 #include <thread>
 #include <vector>
 
-#include "ducta/IO/Connection.hpp"
 #include "ducta/Network/Private/ShmMapping.hpp"
+#include "ducta/Stream/Reader.hpp"
+#include "ducta/Stream/Writer.hpp"
 
 using namespace ducta;
 using namespace ducta::Network;
@@ -26,32 +27,28 @@ std::string segment_name()
     return "dct" + std::to_string(random);
 }
 
-Sender::Config sender_config(std::string const& name)
+ShmWriterNode::Config sender_config(std::string const& name)
 {
-    Sender::Config config;
-    config.protocol = "shm";
+    ShmWriterNode::Config config;
     config.name = name.c_str();
     config.capacity = 128;
     return config;
 }
 
-Receiver::Config receiver_config(std::string const& name)
+ShmReaderNode::Config receiver_config(std::string const& name)
 {
-    Receiver::Config config;
-    config.protocol = "shm";
+    ShmReaderNode::Config config;
     config.name = name.c_str();
     return config;
 }
 
 struct Reader
 {
-    Receiver node;
-    IO::TInput<Receiver::Received const&> input;
-    IO::Connection connection;
+    ShmReaderNode node;
+    Stream::Reader reader;
 
     explicit Reader(std::string const& name)
-        : node(receiver_config(name))
-        , connection(node.received.bind(IO::InputRef{input}))
+        : node(receiver_config(name)), reader(node)
     {
     }
 
@@ -59,18 +56,15 @@ struct Reader
     {
         node.iterate();
         std::vector<std::vector<uint8_t>> result;
-        if (input.ready())
+        for (auto span : reader.read())
         {
-            for (auto span : input.value())
-            {
-                result.emplace_back(span.begin(), span.end());
-            }
+            result.emplace_back(span.begin(), span.end());
         }
         return result;
     }
 };
 
-void send_value(Sender& sender, uint8_t value)
+void send_value(ShmWriterNode& sender, uint8_t value)
 {
     uint8_t payload[36];
     for (auto& item : payload)
@@ -78,9 +72,7 @@ void send_value(Sender& sender, uint8_t value)
         item = value;
     }
     Span<uint8_t const> const bytes{payload, sizeof(payload)};
-    Sender::Packets const packets{&bytes, 1};
-    sender.send.notify(packets);
-    sender.iterate();
+    Stream::Writer{sender}.write(bytes);
 }
 
 } // namespace
@@ -88,7 +80,7 @@ void send_value(Sender& sender, uint8_t value)
 TEST(ShmTest, two_readers_get_entries_across_a_wrap)
 {
     auto const name = segment_name();
-    Sender sender{sender_config(name)};
+    ShmWriterNode sender{sender_config(name)};
     Reader first{name};
     Reader second{name};
     ASSERT_TRUE(sender.init());
@@ -120,7 +112,7 @@ TEST(ShmTest, two_readers_get_entries_across_a_wrap)
 TEST(ShmTest, a_reader_skips_entries_after_an_overrun)
 {
     auto const name = segment_name();
-    Sender sender{sender_config(name)};
+    ShmWriterNode sender{sender_config(name)};
     Reader reader{name};
     ASSERT_TRUE(sender.init());
     ASSERT_TRUE(reader.node.init());
@@ -193,7 +185,7 @@ TEST(ShmTest, a_reader_drops_an_entry_before_the_writer_commits_the_overwrite)
 TEST(ShmTest, a_reader_attaches_to_a_new_writer_session)
 {
     auto const name = segment_name();
-    Sender sender{sender_config(name)};
+    ShmWriterNode sender{sender_config(name)};
     Reader reader{name};
     ASSERT_TRUE(sender.init());
     ASSERT_TRUE(reader.node.init());

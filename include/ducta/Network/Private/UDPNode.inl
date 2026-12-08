@@ -46,7 +46,7 @@ inline UDPNode::Packets UDPNode::read() const
 
 inline void UDPNode::write(Span<uint8_t const> packet)
 {
-    m_transport.send(packet, Link::Format::Binary);
+    m_transport.send(packet);
 }
 
 } // namespace Network

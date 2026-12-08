@@ -3,7 +3,8 @@
 #include <thread>
 
 #include "ducta/IO/Connection.hpp"
-#include "ducta/Network/Sender.hpp"
+#include "ducta/Network/ShmWriterNode.hpp"
+#include "ducta/Network/TCPClientNode.hpp"
 #include "ducta/Network/UDPNode.hpp"
 #include "ducta/Stream/WriterNode.hpp"
 #include "ducta/Serialization/CdrWriter.hpp"
@@ -14,8 +15,8 @@ using namespace ducta::Serialization;
 
 namespace {
 
-template <class Sender, class Poll>
-int send_frames(Sender& sender, IO::TInput<McapPacker::Packets const&>& input, Poll poll)
+template <class Node>
+int send_frames(Node& node)
 {
     McapPacker packer{{64, 30}};
     constexpr ChannelRegistration channel{"/x", "test/msg/X", "int32 x\n"};
@@ -24,7 +25,12 @@ int send_frames(Sender& sender, IO::TInput<McapPacker::Packets const&>& input, P
     {
         return EXIT_FAILURE;
     }
-    auto connection = packer.packets.bind(IO::InputRef{input});
+    if (!node.init())
+    {
+        return EXIT_FAILURE;
+    }
+    Stream::WriterNode writer{Stream::Writer{node}};
+    auto connection = packer.packets.bind(IO::InputRef{writer.data});
     Bytes payload;
     CdrWriter cdr{payload};
     cdr.write(int32_t{23});
@@ -36,11 +42,12 @@ int send_frames(Sender& sender, IO::TInput<McapPacker::Packets const&>& input, P
             channel.topic, channel.schema_name, "ros2msg", channel.schema, "cdr",
             sequence, start, {payload.data(), payload.size()}});
         packer.iterate(start);
-        poll();
-        sender.iterate();
+        node.iterate();
+        writer.iterate();
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 
+    node.release();
     packer.release();
     return EXIT_SUCCESS;
 }
@@ -60,34 +67,25 @@ int main(int argc, char** argv)
         config.host = "127.0.0.1";
         config.port = static_cast<uint16_t>(std::strtoul(argv[2], nullptr, 10));
         Network::UDPNode udp{config};
-        if (!udp.init())
-        {
-            return EXIT_FAILURE;
-        }
-        Stream::WriterNode sender{Stream::Writer{udp}};
-        auto const result = send_frames(sender, sender.data, [&] { udp.iterate(); });
-        udp.release();
-        return result;
+        return send_frames(udp);
     }
-
-    Network::SenderConfig config;
-    config.protocol = argv[1];
-    if (protocol == "shm")
+    if (protocol == "tcp")
     {
-        config.name = argv[2];
-    }
-    else
-    {
+        Network::TCPClientNodeConfig config;
         config.host = "127.0.0.1";
         config.port = static_cast<uint16_t>(std::strtoul(argv[2], nullptr, 10));
+        config.retry_frames = 1;
+        Network::TCPClientNode tcp{config};
+        return send_frames(tcp);
     }
-    config.retry_frames = 1;
-    Network::Sender sender{config};
-    if (!sender.init())
+#if DUCTA_NETWORK_SHM
+    if (protocol == "shm")
     {
-        return EXIT_FAILURE;
+        Network::ShmWriterNodeConfig config;
+        config.name = argv[2];
+        Network::ShmWriterNode shm{config};
+        return send_frames(shm);
     }
-    auto const result = send_frames(sender, sender.send, [] {});
-    sender.release();
-    return result;
+#endif
+    return EXIT_FAILURE;
 }

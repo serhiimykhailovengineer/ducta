@@ -20,7 +20,7 @@ struct McapPackerConfig
     uint32_t announce_interval_ms = 1000;
 };
 
-/* Put this node after the serializer nodes and before the Sender. */
+/* Put this node after the serializer nodes and before the WriterNode. */
 class McapPacker
 {
 public:

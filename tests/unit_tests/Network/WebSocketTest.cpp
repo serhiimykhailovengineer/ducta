@@ -21,8 +21,10 @@
 #include "ducta/Network/Private/WebSocket/Handshake.hpp"
 #include "ducta/Network/Private/WebSocket/SHA1.hpp"
 #include "ducta/Core/Capacity.hpp"
-#include "ducta/Network/Receiver.hpp"
-#include "ducta/Network/Sender.hpp"
+#include "ducta/Network/WSClientNode.hpp"
+#include "ducta/Network/WSServerNode.hpp"
+#include "ducta/Stream/ReaderNode.hpp"
+#include "ducta/Stream/WriterNode.hpp"
 #include "ducta/Pipeline/DeclareNode.hpp"
 
 using namespace ducta;
@@ -61,7 +63,7 @@ inline int source_count = 0;
 
 struct ByteSource
 {
-    IO::TOutput<Sender::Packets> packets;
+    IO::TOutput<Stream::WriterNode::Packets> packets;
     int frame = 0; // wider than the payload byte: it does not wrap
     uint8_t buffer[2] = {0xCD, 0};
     Span<uint8_t const> packet{buffer, sizeof(buffer)};
@@ -76,7 +78,7 @@ struct ByteSource
         if (frame <= source_count)
         {
             buffer[1] = static_cast<uint8_t>(frame);
-            packets.set(Sender::Packets{&packet, 1});
+            packets.set(Stream::WriterNode::Packets{&packet, 1});
         }
     }
     void release()
@@ -89,7 +91,7 @@ inline std::vector<Bytes> sink_items;
 
 struct ListSink
 {
-    IO::TInput<Receiver::Received const&> items;
+    IO::TInput<Stream::Reader::Packets const&> items;
 
     void init()
     {
@@ -244,23 +246,34 @@ DEFINE_NODE_OUTPUTS(WSTest::ByteSource, ("packets", packets));
 DEFINE_NODE_INPUTS(WSTest::ListSink, ("items", items));
 DECLARE_NODE(WsSource, WSTest::ByteSource);
 DECLARE_NODE(WsSink, WSTest::ListSink);
-DECLARE_NODE(WsReceiver, ducta::Network::Receiver);
-DECLARE_NODE(WsSender, ducta::Network::Sender);
+DECLARE_NODE(WsReader, ducta::Stream::ReaderNode);
+DECLARE_NODE(WsWriter, ducta::Stream::WriterNode);
 
 namespace {
 
 using namespace WSTest;
 
-/* in (Receiver) -> sink; source -> out (Sender) over in.link */
-std::string pipeline(std::string const& receiver, std::string const& sender = "{}")
+#if DUCTA_NETWORK_WEBSOCKET
+Pipeline::NodeFactory make_ws_factory()
 {
-    return R"({ "nodes": { "source": { "type": "WsSource" }, "sink": { "type": "WsSink" },
-      "in": { "type": "WsReceiver", "config": )" +
-           receiver + R"( }, "out": { "type": "WsSender", "config": )" + sender + R"( } },
-      "pipeline": { "order": ["in", "source", "sink", "out"],
-        "connections": [ { "in.received": "sink.items" }, { "source.packets": "out.send" },
-                         { "in.link": "out.link" } ] } })";
+    Pipeline::NodeFactory factory{Pipeline::NodeFactory::instance()};
+    using Contracts = Pipeline::ContractList<Stream::Reader, Stream::Writer>;
+    factory.register_type<WSClientNode>("WSClientNode", Contracts{});
+    factory.register_type<WSServerNode>("WSServerNode", Contracts{});
+    return factory;
 }
+
+std::string pipeline(std::string const& settings)
+{
+    std::string const type = settings.find("\"host\"") == std::string::npos ? "WSServerNode" : "WSClientNode";
+    return R"({ "nodes": { "source": { "type": "WsSource" }, "sink": { "type": "WsSink" },
+        "ws": { "type": ")" + type + R"(", "config": )" + settings + R"( },
+        "in": { "type": "WsReader", "dependencies": ["ws"] },
+        "out": { "type": "WsWriter", "dependencies": ["ws"] } },
+        "pipeline": { "order": ["ws", "in", "source", "sink", "out"],
+        "connections": [ { "in.data": "sink.items" }, { "source.packets": "out.data" } ] } })";
+}
+#endif
 
 bool configure(DuctaEngine<>& engine, std::string const& json)
 {
@@ -283,7 +296,7 @@ Address loopback(uint16_t port)
 uint16_t free_tcp_port()
 {
     TCPSocket socket;
-    EXPECT_TRUE(socket.listen(loopback(0)));
+    EXPECT_TRUE(socket.listen(Address::any(0)));
     return socket.local_address()->port();
 }
 
@@ -516,7 +529,6 @@ TEST(WebSocketParts, secure_random_bytes_differ)
 }
 
 #if DUCTA_NETWORK_WEBSOCKET
-// The node tests need WebSocket in the Receiver and Sender nodes; the parts above do not
 
 // ---------- Server ----------
 
@@ -526,8 +538,9 @@ TEST_F(WebSocketNodes, server_handshake_messages_fragments_ping_and_close)
     source_count = 100000;
 
     FakeClock clock;
-    DuctaEngine<> engine{clock};
-    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "local_port": )" + std::to_string(port) +
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "local_port": )" + std::to_string(port) +
                                            R"(, "subprotocol": "foxglove.websocket.v1" })")));
 
     Peer peer;
@@ -606,9 +619,10 @@ TEST_F(WebSocketNodes, server_sends_text_to_all_clients)
     source_count = 100000;
 
     FakeClock clock;
-    DuctaEngine<> engine{clock};
-    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "local_port": )" + std::to_string(port) + " }",
-                                           R"({ "format": "text" })")));
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "local_port": )" + std::to_string(port) +
+                                           R"(, "format": "text" })")));
 
     size_t const count = DUCTA_MAX_WS_CLIENTS;
     std::vector<Peer> peers(count);
@@ -657,8 +671,9 @@ TEST_F(WebSocketNodes, server_answers_400_to_a_request_that_is_not_websocket)
 {
     uint16_t const port = free_tcp_port();
     FakeClock clock;
-    DuctaEngine<> engine{clock};
-    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "local_port": )" + std::to_string(port) + " }")));
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "local_port": )" + std::to_string(port) + " }")));
 
     Peer peer;
     Connector connector{peer, port};
@@ -687,8 +702,9 @@ TEST_F(WebSocketNodes, server_closes_on_an_unmasked_client_frame)
 {
     uint16_t const port = free_tcp_port();
     FakeClock clock;
-    DuctaEngine<> engine{clock};
-    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "local_port": )" + std::to_string(port) + " }")));
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "local_port": )" + std::to_string(port) + " }")));
 
     Peer peer;
     Connector connector{peer, port};
@@ -734,8 +750,9 @@ TEST_F(WebSocketNodes, server_receives_a_large_message)
 {
     uint16_t const port = free_tcp_port();
     FakeClock clock;
-    DuctaEngine<> engine{clock};
-    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "local_port": )" + std::to_string(port) + " }")));
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "local_port": )" + std::to_string(port) + " }")));
 
     Bytes large(200000);
     for (size_t i = 0; i < large.size(); ++i)
@@ -785,8 +802,9 @@ TEST_F(WebSocketNodes, client_handshake_and_messages_both_ways)
     source_count = 100000;
 
     FakeClock clock;
-    DuctaEngine<> engine{clock};
-    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "host": "127.0.0.1", "port": )" +
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "host": "127.0.0.1", "port": )" +
                                            std::to_string(port) +
                                            R"(, "path": "/feed", "subprotocol": "foxglove.websocket.v1" })")));
 
@@ -848,8 +866,9 @@ TEST_F(WebSocketNodes, client_with_a_wrong_accept_connects_again)
     uint16_t const port = server.local_address()->port();
 
     FakeClock clock;
-    DuctaEngine<> engine{clock};
-    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "host": "127.0.0.1", "port": )" +
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "host": "127.0.0.1", "port": )" +
                                            std::to_string(port) + R"(, "retry_frames": 1 })")));
 
     int requests = 0;
@@ -892,19 +911,20 @@ TEST_F(WebSocketNodes, client_node_talks_to_server_node)
     uint16_t const port = free_tcp_port();
     source_count = 100000;
 
-    /* One pipeline: a server (in) and a client (client_in, client_out) */
+    /* The client sends data to the server in the same pipeline. */
     std::string const json = R"({ "nodes": { "source": { "type": "WsSource" }, "sink": { "type": "WsSink" },
-      "in": { "type": "WsReceiver", "config": { "protocol": "ws", "local_port": )" +
+      "server": { "type": "WSServerNode", "config": { "local_port": )" +
                              std::to_string(port) + R"( } },
-      "client_in": { "type": "WsReceiver", "config": { "protocol": "ws", "host": "127.0.0.1", "port": )" +
+      "client": { "type": "WSClientNode", "config": { "host": "127.0.0.1", "port": )" +
                              std::to_string(port) + R"(, "retry_frames": 1 } },
-      "client_out": { "type": "WsSender" } },
-      "pipeline": { "order": ["in", "client_in", "source", "sink", "client_out"],
-        "connections": [ { "in.received": "sink.items" }, { "source.packets": "client_out.send" },
-                         { "client_in.link": "client_out.link" } ] } })";
+      "in": { "type": "WsReader", "dependencies": ["server"] },
+      "client_out": { "type": "WsWriter", "dependencies": ["client"] } },
+      "pipeline": { "order": ["server", "in", "client", "source", "sink", "client_out"],
+        "connections": [ { "in.data": "sink.items" }, { "source.packets": "client_out.data" } ] } })";
 
     FakeClock clock;
-    DuctaEngine<> engine{clock};
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
     ASSERT_TRUE(configure(engine, json));
     EXPECT_EQ(engine.run(Driver{[](int) { return sink_items.size() >= 3; }}), EXIT_SUCCESS);
 
@@ -935,7 +955,8 @@ Session server_session(uint16_t port, std::string const& receiver_config, std::s
                        std::function<bool(Session const&)> stop = {}, int max_frames = 1500)
 {
     FakeClock clock;
-    DuctaEngine<> engine{clock};
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
     EXPECT_TRUE(configure(engine, pipeline(receiver_config)));
 
     Session session;
@@ -974,7 +995,7 @@ Session server_session(uint16_t port, std::string const& receiver_config, std::s
 
 std::string server_config(uint16_t port, std::string const& extra = "")
 {
-    return R"({ "protocol": "ws", "local_port": )" + std::to_string(port) + extra + " }";
+    return R"({ "local_port": )" + std::to_string(port) + extra + " }";
 }
 
 /* Status of the close frame of the server; 0 if none */
@@ -1149,7 +1170,8 @@ TEST_F(WebSocketNodes, server_closes_a_connection_without_a_handshake)
     /* An idle TCP connection must not keep a place: after the timeout a real client gets in */
     uint16_t const port = free_tcp_port();
     FakeClock clock;
-    DuctaEngine<> engine{clock};
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
     ASSERT_TRUE(configure(engine, pipeline(server_config(port))));
 
     std::vector<Peer> idle(DUCTA_MAX_WS_CLIENTS);
@@ -1205,7 +1227,8 @@ TEST_F(WebSocketNodes, a_busy_client_does_not_starve_the_others)
 {
     uint16_t const port = free_tcp_port();
     FakeClock clock;
-    DuctaEngine<> engine{clock};
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
     ASSERT_TRUE(configure(engine, pipeline(server_config(port))));
 
     Peer busy;
@@ -1283,8 +1306,9 @@ TEST_F(WebSocketNodes, client_checks_the_answer_of_the_server)
         source_count = 0;
 
         FakeClock clock;
-        DuctaEngine<> engine{clock};
-        ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "host": "127.0.0.1", "port": )" +
+        auto factory = make_ws_factory();
+        DuctaEngine<> engine{clock, factory};
+        ASSERT_TRUE(configure(engine, pipeline(R"({ "host": "127.0.0.1", "port": )" +
                                                std::to_string(port) + R"(, "retry_frames": 1 })")));
         int requests = 0;
         Peer peer;
@@ -1334,8 +1358,9 @@ TEST_F(WebSocketNodes, client_masks_differ)
     source_count = 100000;
 
     FakeClock clock;
-    DuctaEngine<> engine{clock};
-    ASSERT_TRUE(configure(engine, pipeline(R"({ "protocol": "ws", "host": "127.0.0.1", "port": )" +
+    auto factory = make_ws_factory();
+    DuctaEngine<> engine{clock, factory};
+    ASSERT_TRUE(configure(engine, pipeline(R"({ "host": "127.0.0.1", "port": )" +
                                            std::to_string(port) + " }")));
     Peer peer;
     int phase = 0;

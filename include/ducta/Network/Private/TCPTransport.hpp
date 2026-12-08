@@ -1,6 +1,6 @@
 /**
  * @file TCPTransport.hpp
- * @brief Private TCP transport of the Receiver and Sender nodes
+ * @brief Private TCP transport
  *
  * - TCPClientEndpoint connects to host:port, and connects again some frames after the
  *   connection is lost or fails;
@@ -26,7 +26,8 @@
 
 #include "ducta/Network/Address.hpp"
 #include "ducta/Network/TCPSocket.hpp"
-#include "ducta/Network/Private/Transport.hpp"
+#include "ducta/Network/Private/Error.hpp"
+#include "ducta/Network/Private/Inbox.hpp"
 
 #include "ducta/Utils/Log.hpp"
 
@@ -90,11 +91,6 @@ public:
     TCPSocket* connection() noexcept
     {
         return m_state == State::Connected ? &m_socket : nullptr;
-    }
-
-    bool is_connected() const noexcept
-    {
-        return m_state == State::Connected;
     }
 
     /* The connection is lost: connect again after the retry frames */
@@ -233,11 +229,6 @@ public:
         return m_client.is_open() ? &m_client : nullptr;
     }
 
-    bool is_connected() const noexcept
-    {
-        return m_client.is_open();
-    }
-
     /* The connection is lost: wait for the next client */
     void drop() noexcept
     {
@@ -264,7 +255,7 @@ private:
 
 /* Moves bytes over the connection of an endpoint; it never waits */
 template <class Endpoint>
-class TCPTransport final : public Transport
+class TCPTransport
 {
 public:
     Endpoint& endpoint() noexcept
@@ -280,14 +271,14 @@ public:
         m_drop_reported = false;
     }
 
-    void poll() override
+    void poll()
     {
         m_endpoint.poll(m_name);
         flush();
     }
 
     /* Keep the bytes to send; the bytes that do not fit or have no connection are dropped */
-    void send(Span<uint8_t const> bytes, Link::Format) override
+    void send(Span<uint8_t const> bytes)
     {
         if (m_endpoint.connection() == nullptr)
         {
@@ -309,13 +300,8 @@ public:
         flush();
     }
 
-    bool connected() const noexcept override
-    {
-        return m_endpoint.is_connected();
-    }
-
     /* All bytes that came in this frame become one piece of the inbox */
-    void receive(Inbox& inbox) override
+    void receive(Inbox& inbox)
     {
         if (!inbox.can_add_piece())
         {
@@ -345,19 +331,7 @@ public:
         }
     }
 
-    void discard() override
-    {
-        uint8_t buffer[64];
-        for (size_t i = 0; i < kMaxTCPReadsPerFrame; ++i)
-        {
-            if (read(Span<uint8_t>{buffer, sizeof(buffer)}) < sizeof(buffer))
-            {
-                return;
-            }
-        }
-    }
-
-    void close() noexcept override
+    void close() noexcept
     {
         m_tx_size = 0;
         m_endpoint.release();

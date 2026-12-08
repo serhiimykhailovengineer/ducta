@@ -5,20 +5,27 @@
 #include "ducta/Core/Types/Expected.hpp"
 #include "ducta/Network/Private/Error.hpp"
 #include "ducta/Network/Private/ShmMapping.hpp"
-#include "ducta/Network/Private/Transport.hpp"
+#include "ducta/Network/Private/Inbox.hpp"
 #include "ducta/Utils/Log.hpp"
 
 namespace ducta {
 namespace Network {
 namespace Private {
 
-class ShmTransport final : public Transport
+class ShmTransport
 {
 public:
-    ~ShmTransport() override { close(); }
+    ~ShmTransport() { close(); }
 
     Expected<void, Error> open(StringView segment, uint32_t capacity)
     {
+        close();
+        m_name.clear();
+        m_position = 0;
+        m_session = 0;
+        m_capacity = 0;
+        m_retry = false;
+        m_large_reported = false;
 #if !defined(_WIN32)
         m_name += '/';
 #endif
@@ -68,7 +75,7 @@ public:
         return {};
     }
 
-    void poll() override
+    void poll()
     {
         if (m_writer)
         {
@@ -89,7 +96,7 @@ public:
         }
     }
 
-    void send(Span<uint8_t const> bytes, Format) override
+    void send(Span<uint8_t const> bytes)
     {
         if (!m_writer)
         {
@@ -131,7 +138,7 @@ public:
         m_position = end;
     }
 
-    void receive(Inbox& inbox) override
+    void receive(Inbox& inbox)
     {
         if (m_writer || m_mapping.data == nullptr)
         {
@@ -208,11 +215,7 @@ public:
         }
     }
 
-    void discard() override {}
-
-    bool connected() const noexcept override { return m_writer; }
-
-    void close() noexcept override
+    void close() noexcept
     {
         m_mapping.close();
 #if defined(_WIN32)

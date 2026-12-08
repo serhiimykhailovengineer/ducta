@@ -14,6 +14,11 @@ namespace ducta {
 namespace Network {
 namespace Private {
 
+inline StringView text_of(Error const& error)
+{
+    return StringView{error.message.data(), error.message.size()};
+}
+
 inline Error make_error(StringView text)
 {
     Error error;

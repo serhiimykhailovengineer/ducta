@@ -227,6 +227,25 @@ inline void shm_u32(uint8_t* address, uint32_t value) noexcept
     }
 }
 
+template <class Name>
+bool valid_shm_name(Name const& name)
+{
+#if defined(__APPLE__)
+    if (name.size() > 24)
+    {
+        return false;
+    }
+#endif
+    for (char character : name)
+    {
+        if (character == '/' || character == '\\' || character == '\0')
+        {
+            return false;
+        }
+    }
+    return !name.empty();
+}
+
 inline bool shm_capacity_valid(uint32_t capacity) noexcept
 {
     return capacity != 0 && (capacity & (capacity - 1)) == 0;

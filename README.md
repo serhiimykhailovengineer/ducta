@@ -182,8 +182,8 @@ A node gets the start time of the frame if it has `iterate(Chrono::TimestampUS)`
 ### McapPacker
 
 `McapPacker` puts CDR messages into packets of complete MCAP records. Put it after the
-serializer nodes and before `Sender`. Connect the `packets` output to the `send` input
-of `Sender`.
+serializer nodes and before `WriterNode`. Connect the `packets` output to
+`WriterNode.data`.
 
 ```cpp
 #include "ducta/Serialization/McapPacker.hpp"
@@ -206,8 +206,8 @@ During operation, the packer drops messages that exceed the packet or frame capa
 
 ### McapUnpacker
 
-`McapUnpacker` reads a stream of MCAP records. Put it after a `Receiver` and connect the
-receiver's `received` output to the unpacker's `received` input.
+`McapUnpacker` reads a stream of MCAP records. Connect `ReaderNode.data` to the
+unpacker's `received` input.
 
 ```cpp
 #include "ducta/Serialization/McapUnpacker.hpp"
@@ -230,11 +230,13 @@ record the data to an MCAP file. See the [Visualizator setup and test instructio
 
 ### Shared memory
 
-Use `protocol: "shm"` on Linux, macOS, or Windows to send data between programs on the same
-computer. Set the same `name` in the sender and each receiver. Use one sender per name.
-Set `capacity` on the sender to a power of two in bytes. The default is 1 MiB.
+Use `ShmWriterNode` and `ShmReaderNode` on Linux, macOS, or Windows to send data between
+programs on the same computer. Set the same `name` in the writer and each reader.
+Use one writer per name. Set the writer's `capacity` to a power of two in bytes.
+The default is 1 MiB.
 
-The sender writes one ring entry for each item in `send`.
+Use `WriterNode` with a dependency on `ShmWriterNode` and `ReaderNode` with a dependency
+on `ShmReaderNode`. The writer writes one ring entry for each item in `WriterNode.data`.
 Each entry, with its size field and padding, uses at most half the ring. Each reader has its
 own position. If the writer goes more than a full ring ahead, the reader reports the loss
 and starts at the current write position.
@@ -319,57 +321,58 @@ To select the backend yourself, define `DUCTA_NETWORK_BACKEND` as `DUCTA_NETWORK
 `DUCTA_NETWORK_BACKEND_WINSOCK` or `DUCTA_NETWORK_BACKEND_ARDUINO` (for example the Arduino
 backend on an ESP32).
 
-Two nodes move raw bytes; they do not know what the bytes are. Put `Receiver` at the start of
-the frame and `Sender` at the end:
+Each transport node owns its connection. Use `ReaderNode` to read packet lists and
+`WriterNode` to send them. Use the transport node name in the `dependencies` list.
+To use one socket in both directions, give both nodes the same dependency.
 
-- `Receiver` opens a socket. Its output `received` is the list of the bytes that came in the
-  frame (`Span<Span<uint8_t const> const>`): one item for each UDP datagram, one item for all TCP
-  bytes of the frame. Its output `link` gives the socket to a `Sender`.
-- `Sender` sends each item in `send` (`Sender::Packets`) over the socket of its input `link`.
-  To send one packet, give `send` a list with one item. Set `protocol` to open a socket on the sender.
-
-One socket in both directions (the usual case, for example MAVLink with ArduPilot SITL):
+Register the transport with a catalog of stream contracts. Register the data nodes
+with the same factory. Pass this factory to the engine constructor.
 
 ```cpp
-#include "ducta/Network/Receiver.hpp"
-#include "ducta/Network/Sender.hpp"
+#include "ducta/DuctaEngine.hpp"
+#include "ducta/Network/TCPClientNode.hpp"
+#include "ducta/Stream/ReaderNode.hpp"
+#include "ducta/Stream/WriterNode.hpp"
 
-DECLARE_NODE(Receiver, ducta::Network::Receiver);
-DECLARE_NODE(Sender, ducta::Network::Sender);
+ducta::Pipeline::NodeFactory factory{ducta::Pipeline::NodeFactory::instance()};
+using Contracts = ducta::Pipeline::ContractList<ducta::Stream::Reader, ducta::Stream::Writer>;
+factory.register_type<ducta::Network::TCPClientNode>("TCPClientNode", Contracts{});
+factory.register_type<ducta::Stream::ReaderNode>("ReaderNode");
+factory.register_type<ducta::Stream::WriterNode>("WriterNode");
 ```
 
 ```json
 "nodes": {
-  "in":  { "type": "Receiver", "config": { "protocol": "tcp", "host": "127.0.0.1", "port": 5760 } },
-  "out": { "type": "Sender" }
+  "tcp": { "type": "TCPClientNode", "config": { "host": "127.0.0.1", "port": 5760 } },
+  "in":  { "type": "ReaderNode", "dependencies": ["tcp"] },
+  "out": { "type": "WriterNode", "dependencies": ["tcp"] }
 },
 "pipeline": {
-  "order": ["in", "decoder", "encoder", "out"],
-  "connections": [ { "in.received": "decoder.bytes" }, { "encoder.packets": "out.send" },
-                   { "in.link": "out.link" } ]
+  "order": ["tcp", "in", "decoder", "encoder", "out"],
+  "connections": [ { "in.data": "decoder.bytes" }, { "encoder.packets": "out.data" } ]
 }
 ```
 
-Only out (for example telemetry): `{ "type": "Sender", "config": { "protocol": "udp", "host":
-"192.168.1.20", "port": 14555 } }`.
-
-| `protocol` | Configuration | The socket |
+| Node | Configuration | Operation |
 |---|---|---|
-| `udp` | `local_port` | receives on the port; `link` sends to the sender of the last datagram |
-| `udp` | `host`, `port` (`local_port` optional) | sends to `host`:`port` and receives the replies |
-| `tcp` | `host`, `port`, `retry_frames` | connects to the server; again `retry_frames` (100) frames after a failure |
-| `tcp` | `local_port` | listens and keeps one client; takes the next one when it goes away |
-| `ws` | `host`, `port`, `path`, `retry_frames` | WebSocket client (as `tcp`, with the handshake) |
-| `ws` | `local_port` | WebSocket server with up to `DUCTA_MAX_WS_CLIENTS` clients (2, `mcu`: 1) |
+| `UDPNode` | `local_port` | Receives datagrams and sends replies to the source of the last datagram. |
+| `UDPNode` | `host`, `port`, optional `local_port` | Sends to the configured address and receives replies. |
+| `TCPClientNode` | `host`, `port`, `retry_frames` | Connects to the server. Retries after 100 frames by default. |
+| `TCPServerNode` | `local_port` | Listens and keeps one client. Accepts the next client when the current client disconnects. |
+| `WSClientNode` | `host`, `port`, optional `path`, `retry_frames` | Connects to a WebSocket server. |
+| `WSServerNode` | `local_port` | Listens for up to `DUCTA_MAX_WS_CLIENTS` clients (2, or 1 with the MCU profile). |
+
+Use only the transport node and `WriterNode` to send telemetry. Use only the transport node
+and `ReaderNode` to receive data. Each item in `data` is one UDP datagram, the TCP bytes
+of one frame on read, or one WebSocket message.
 
 WebSocket (RFC 6455):
 
-- Each message is one item of `received` (a fragmented message is joined); the node answers
-  ping and close frames itself. A `Sender` on the link of a server sends each message to all
-  clients.
+- The node joins message fragments and answers ping and close frames. A server sends
+  each message to all connected clients.
 - `subprotocol`: the client asks for it, and the server accepts it if the client asks for it
   (for Foxglove / Lichtblick: `foxglove.websocket.v1`).
-- `format` of a `Sender`: `binary` (default) or `text` (the bytes must be UTF-8).
+- `format` on a WebSocket node: `binary` (default) or `text` (the bytes must be UTF-8).
 - The nodes follow RFC 6455 strictly: a server answers 400 (or 426 for another version) to a
   request that is not a correct upgrade, a client closes on an answer that is not exactly 101 or
   selects what it did not ask for, frames with a length that is not in its shortest form close
@@ -382,30 +385,18 @@ WebSocket (RFC 6455):
 - Each connection has two buffers of `DUCTA_WS_BUFFER_BYTES` (4096, `mcu`: 1024) with the
   embedded backend: the longest message and the handshake of the client (a browser sends about
   500 bytes) must fit. The standard backend grows them (at most 16 MiB).
-- With the embedded backend every `Receiver` and `Sender` has room for the largest protocol,
-  thus WebSocket makes them larger (`mcu`: about 3.5 KB and 2.8 KB). Set
-  `DUCTA_NETWORK_WEBSOCKET=0` (CMake option, or in `ducta_config.hpp`) to remove WebSocket and
-  make them small again.
-
-```json
-"ws": { "type": "Receiver", "config": { "protocol": "ws", "local_port": 8765,
-                                        "subprotocol": "foxglove.websocket.v1" } },
-"ws_out": { "type": "Sender", "config": { "format": "text" } }
-```
-
+- Set `DUCTA_NETWORK_WEBSOCKET=0` to turn off the WebSocket nodes.
 
 - The nodes never wait. A datagram or bytes that cannot go (no connection, no destination yet,
   full buffer) are dropped; the node logs the first drop and the pipeline continues.
-- Limits of one frame of `Receiver`: `DUCTA_MAX_RECEIVED_PER_FRAME` items (16, `mcu`: 4). With the
+- Receive limits for one frame: `DUCTA_MAX_RECEIVED_PER_FRAME` items (16, `mcu`: 4). With the
   embedded backend the items have at most `DUCTA_RECEIVE_BUFFER_BYTES` together (2048, `mcu`:
   512), and a datagram is read only if `DUCTA_MAX_DATAGRAM_BYTES` are free (1472, `mcu`: 256; a
   longer datagram is cut). The rest stays in the system and comes in the next frames. The list
   and its bytes are valid until the next frame.
 - TCP bytes that the system cannot take at once wait in a buffer of `DUCTA_TCP_BUFFER_BYTES`
   (512, `mcu`: 128).
-- With the embedded backend the nodes are large for the default `DUCTA_NODE_STORAGE_BYTES` (the
-  default profile: a `Receiver` is about 21 KB with WebSocket, 5 KB without): set it to the size
-  of all nodes.
+- Increase `DUCTA_NODE_STORAGE_BYTES` if the default static storage cannot hold all nodes.
 - `init()` returns an error if the host has no address or the port is not free. A host name is
   resolved in `init()` (on a microcontroller, connect the WiFi first). On the Arduino backend
   `TCPSocket::connect()` waits until the connection is ready or has failed.

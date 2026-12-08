@@ -17,6 +17,8 @@ struct WSServerNodeConfig
     uint16_t local_port = 0;
     String<DUCTA_CONFIG_MAX_STRING_LENGTH> subprotocol;
     String<DUCTA_CONFIG_MAX_STRING_LENGTH> format;
+    /* Keep control frames active when the node drops incoming messages. */
+    bool discard_incoming = false;
 };
 
 /* Listens for WebSocket clients. */
@@ -34,6 +36,7 @@ public:
     /* The returned bytes are valid until the next call to iterate() or release(). */
     Packets read() const;
     void write(Span<uint8_t const> packet);
+    void write(Span<uint8_t const> packet, bool text);
 
 private:
     Config m_config;
@@ -48,7 +51,8 @@ private:
 DEFINE_CONFIG(ducta::Network::WSServerNodeConfig,
     ("local_port", local_port),
     ("subprotocol", subprotocol),
-    ("format", format)
+    ("format", format),
+    ("discard_incoming", discard_incoming)
 );
 
 DEFINE_CONFIG_RULES(ducta::Network::WSServerNodeConfig,

@@ -27,7 +27,7 @@ inline void WSClientNode::iterate()
 {
     m_inbox.clear();
     m_transport.poll();
-    m_transport.receive(m_inbox);
+    m_transport.receive(m_config.discard_incoming ? nullptr : &m_inbox);
     m_packets = m_inbox.pieces();
 }
 
@@ -45,7 +45,12 @@ inline WSClientNode::Packets WSClientNode::read() const
 
 inline void WSClientNode::write(Span<uint8_t const> packet)
 {
-    m_transport.send(packet, m_config.format == "text");
+    write(packet, m_config.format == "text");
+}
+
+inline void WSClientNode::write(Span<uint8_t const> packet, bool text)
+{
+    m_transport.send(packet, text);
 }
 
 } // namespace Network

@@ -86,6 +86,29 @@ struct ByteSource
     }
 };
 
+struct TextSource
+{
+    IO::TOutput<Stream::WriterNode::Packets> packets;
+
+    bool init()
+    {
+        return true;
+    }
+
+    void iterate()
+    {
+        packets.set(Stream::WriterNode::Packets{&m_packet, 1});
+    }
+
+    void release()
+    {
+    }
+
+private:
+    uint8_t const m_bytes[2] = {'o', 'k'};
+    Span<uint8_t const> const m_packet{m_bytes, sizeof(m_bytes)};
+};
+
 /* All items that came */
 inline std::vector<Bytes> sink_items;
 
@@ -217,7 +240,7 @@ public:
         return true;
     }
 
-    void send_frame(P::WSOpcode opcode, Bytes const& payload, bool masked, bool fin = true)
+    static Bytes frame_bytes(P::WSOpcode opcode, Bytes const& payload, bool masked, bool fin = true)
     {
         uint8_t const mask[4] = {0x12, 0x34, 0x56, 0x78};
         uint8_t header[P::kWSMaxHeaderBytes];
@@ -229,7 +252,12 @@ public:
             P::ws_apply_mask(body.data(), body.size(), mask);
         }
         frame.insert(frame.end(), body.begin(), body.end());
-        write(frame);
+        return frame;
+    }
+
+    void send_frame(P::WSOpcode opcode, Bytes const& payload, bool masked, bool fin = true)
+    {
+        write(frame_bytes(opcode, payload, masked, fin));
     }
 };
 
@@ -243,8 +271,10 @@ std::string header_value(std::string const& head, std::string const& name)
 } // namespace WSTest
 
 DEFINE_NODE_OUTPUTS(WSTest::ByteSource, ("packets", packets));
+DEFINE_NODE_OUTPUTS(WSTest::TextSource, ("packets", packets));
 DEFINE_NODE_INPUTS(WSTest::ListSink, ("items", items));
 DECLARE_NODE(WsSource, WSTest::ByteSource);
+DECLARE_NODE(WsTextSource, WSTest::TextSource);
 DECLARE_NODE(WsSink, WSTest::ListSink);
 DECLARE_NODE(WsReader, ducta::Stream::ReaderNode);
 DECLARE_NODE(WsWriter, ducta::Stream::WriterNode);
@@ -950,14 +980,14 @@ struct Session
 
 /* A client by hand: sends the request, then after the answer the frames of `after`, and reads
  * until the server closes or `stop` is true */
-Session server_session(uint16_t port, std::string const& receiver_config, std::string const& request_text,
-                       std::function<void(Peer&)> after = {},
-                       std::function<bool(Session const&)> stop = {}, int max_frames = 1500)
+Session run_server_session(uint16_t port, std::string const& json, std::string const& request_text,
+                           std::function<void(Peer&)> after, std::function<bool(Session const&)> stop,
+                           int max_frames)
 {
     FakeClock clock;
     auto factory = make_ws_factory();
     DuctaEngine<> engine{clock, factory};
-    EXPECT_TRUE(configure(engine, pipeline(receiver_config)));
+    EXPECT_TRUE(configure(engine, json));
 
     Session session;
     Peer peer;
@@ -993,10 +1023,87 @@ Session server_session(uint16_t port, std::string const& receiver_config, std::s
     return session;
 }
 
+Session server_session(uint16_t port, std::string const& receiver_config, std::string const& request_text,
+                       std::function<void(Peer&)> after = {},
+                       std::function<bool(Session const&)> stop = {}, int max_frames = 1500)
+{
+    return run_server_session(port, pipeline(receiver_config), request_text, after, stop, max_frames);
+}
+
 std::string server_config(uint16_t port, std::string const& extra = "")
 {
     return R"({ "local_port": )" + std::to_string(port) + extra + " }";
 }
+
+} // namespace
+
+TEST_F(WebSocketNodes, server_without_reader_answers_ping_in_one_iteration)
+{
+    uint16_t const port = free_tcp_port();
+    auto const json = R"({ "nodes": {
+        "ws": { "type": "WSServerNode", "config": )" +
+        server_config(port, R"(, "discard_incoming": true)") + R"( } },
+        "pipeline": { "order": ["ws"], "connections": [] } })";
+
+    bool sent = false;
+    int checks_after_batch = 0;
+    Session const session = run_server_session(port, json, request("dGhlIHNhbXBsZSBub25jZQ=="),
+        [&](Peer& peer) {
+            Bytes batch;
+            auto const message = Peer::frame_bytes(P::WSOpcode::Binary, {1}, true);
+            for (size_t i = 0; i <= DUCTA_MAX_RECEIVED_PER_FRAME; ++i)
+            {
+                batch.insert(batch.end(), message.begin(), message.end());
+            }
+            auto const ping = Peer::frame_bytes(P::WSOpcode::Ping, {'p'}, true);
+            batch.insert(batch.end(), ping.begin(), ping.end());
+            auto const close = Peer::frame_bytes(P::WSOpcode::Close, {0x03, 0xE8}, true);
+            batch.insert(batch.end(), close.begin(), close.end());
+            peer.write(batch);
+            /* Give TCP time to deliver the batch while the pipeline is paused. */
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            sent = true;
+        },
+        [&](Session const&) {
+            /* Stop at the first check after the node receives the batch. */
+            return sent && ++checks_after_batch == 2;
+        }, 100);
+
+    ASSERT_TRUE(sent);
+    ASSERT_EQ(session.frames.size(), 2u);
+    EXPECT_EQ(session.frames[0].opcode, 0xA);
+    EXPECT_EQ(session.frames[0].payload, (Bytes{'p'}));
+    EXPECT_EQ(session.frames[1].opcode, 0x8);
+    EXPECT_EQ(session.frames[1].payload, (Bytes{0x03, 0xE8}));
+}
+
+TEST_F(WebSocketNodes, writers_send_text_and_binary_on_one_socket)
+{
+    uint16_t const port = free_tcp_port();
+    auto const json = R"({ "nodes": {
+        "ws": { "type": "WSServerNode", "config": )" +
+        server_config(port, R"(, "format": "text", "discard_incoming": true)") + R"( },
+        "source": { "type": "WsTextSource" },
+        "binary": { "type": "WsWriter", "dependencies": ["ws"], "config": { "format": "binary" } },
+        "text": { "type": "WsWriter", "dependencies": ["ws"], "config": { "format": "text" } },
+        "default": { "type": "WsWriter", "dependencies": ["ws"] } },
+        "pipeline": { "order": ["ws", "source", "binary", "text", "default"],
+        "connections": [ { "source.packets": "binary.data" }, { "source.packets": "text.data" },
+                         { "source.packets": "default.data" } ] } })";
+
+    Session const session = run_server_session(port, json, request("dGhlIHNhbXBsZSBub25jZQ=="), {},
+        [](Session const& received) { return received.frames.size() >= 3; }, 100);
+    ASSERT_GE(session.frames.size(), 3u);
+    EXPECT_EQ(session.frames[0].opcode, 0x2);
+    EXPECT_EQ(session.frames[1].opcode, 0x1);
+    EXPECT_EQ(session.frames[2].opcode, 0x1);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        EXPECT_EQ(session.frames[i].payload, bytes_of("ok"));
+    }
+}
+
+namespace {
 
 /* Status of the close frame of the server; 0 if none */
 int close_status(Session const& session)

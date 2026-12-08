@@ -6,13 +6,22 @@
 namespace ducta {
 namespace Stream {
 
-inline WriterNode::WriterNode(Writer writer) : m_writer(writer)
+inline WriterNode::WriterNode(Config const& config, Writer writer)
+    : m_writer(writer), m_format(Writer::Format::Default)
 {
+    if (config.format == "binary")
+    {
+        m_format = Writer::Format::Binary;
+    }
+    else if (config.format == "text")
+    {
+        m_format = Writer::Format::Text;
+    }
 }
 
 inline bool WriterNode::init()
 {
-    return true;
+    return m_writer.supports_format(m_format);
 }
 
 inline void WriterNode::iterate()
@@ -22,7 +31,7 @@ inline void WriterNode::iterate()
         auto const packets = data.value();
         for (auto const& packet : packets)
         {
-            m_writer.write(packet);
+            m_writer.write(packet, m_format);
         }
     }
 }

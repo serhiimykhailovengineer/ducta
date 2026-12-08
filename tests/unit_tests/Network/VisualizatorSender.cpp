@@ -29,7 +29,7 @@ int send_frames(Node& node)
     {
         return EXIT_FAILURE;
     }
-    Stream::WriterNode writer{Stream::Writer{node}};
+    Stream::WriterNode writer{{}, Stream::Writer{node}};
     auto connection = packer.packets.bind(IO::InputRef{writer.data});
     Bytes payload;
     CdrWriter cdr{payload};

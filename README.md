@@ -387,6 +387,46 @@ WebSocket (RFC 6455):
   500 bytes) must fit. The standard backend grows them (at most 16 MiB).
 - Set `DUCTA_NETWORK_WEBSOCKET=0` to turn off the WebSocket nodes.
 
+Set `discard_incoming` to `true` on a `WSClientNode` or `WSServerNode` that sends
+messages without a `ReaderNode`. The node drops incoming data messages and still
+answers ping and close frames. The default is `false`, which makes incoming messages
+available to `ReaderNode`.
+
+```json
+"nodes": {
+  "ws": { "type": "WSClientNode", "config": {
+    "host": "127.0.0.1", "port": 8765, "discard_incoming": true
+  } },
+  "out": { "type": "WriterNode", "dependencies": ["ws"] }
+}
+```
+
+Set `format` on each `WriterNode` to send text and binary messages over the same
+WebSocket connection. An empty or absent writer format uses the transport format.
+An explicit writer format requires a transport that supports format selection.
+Put `ws` before both writers in the pipeline order.
+
+```json
+"nodes": {
+  "ws": { "type": "WSServerNode", "config": { "local_port": 8765 } },
+  "text_out": { "type": "WriterNode", "dependencies": ["ws"], "config": { "format": "text" } },
+  "binary_out": { "type": "WriterNode", "dependencies": ["ws"], "config": { "format": "binary" } }
+}
+```
+
+C++ code can also select the format in each call to `Stream::Writer::write`.
+Use the contract while the transport node is active. The call returns `false`
+if the transport does not support the selected format.
+
+```cpp
+auto writer = engine.get_node<ducta::Stream::Writer>("ws");
+if (writer)
+{
+    writer->write(text_packet, ducta::Stream::Writer::Format::Text);
+    writer->write(binary_packet, ducta::Stream::Writer::Format::Binary);
+}
+```
+
 - The nodes never wait. A datagram or bytes that cannot go (no connection, no destination yet,
   full buffer) are dropped; the node logs the first drop and the pipeline continues.
 - Receive limits for one frame: `DUCTA_MAX_RECEIVED_PER_FRAME` items (16, `mcu`: 4). With the

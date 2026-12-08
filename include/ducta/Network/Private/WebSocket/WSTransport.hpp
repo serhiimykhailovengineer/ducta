@@ -59,9 +59,9 @@ public:
         }
     }
 
-    void receive(Inbox& inbox)
+    void receive(Inbox* inbox)
     {
-        m_ws.receive(&inbox);
+        m_ws.receive(inbox);
     }
 
     void send(Span<uint8_t const> bytes, bool text)
@@ -147,12 +147,12 @@ public:
 
     /* The first client changes in each call, so that a busy client cannot fill the inbox of
      * every frame before the others */
-    void receive(Inbox& inbox)
+    void receive(Inbox* inbox)
     {
         size_t const count = DUCTA_MAX_WS_CLIENTS;
         for (size_t i = 0; i < count; ++i)
         {
-            m_clients[(m_first + i) % count].ws.receive(&inbox);
+            m_clients[(m_first + i) % count].ws.receive(inbox);
         }
         m_first = (m_first + 1) % count;
     }

@@ -12,6 +12,13 @@ namespace Stream {
 class Writer
 {
 public:
+    enum class Format : uint8_t
+    {
+        Default,
+        Binary,
+        Text
+    };
+
     template <class Node>
         requires ducta::MutableProvider<Node, Writer> && requires(Node& node, Span<uint8_t const> packet) {
             { node.write(packet) } -> std::same_as<void>;
@@ -19,10 +26,14 @@ public:
     explicit Writer(Node& node) noexcept;
 
     void write(Span<uint8_t const> packet) const;
+    bool supports_format(Format format) const noexcept;
+    /* False if the provider cannot use the format. */
+    bool write(Span<uint8_t const> packet, Format format) const;
 
 private:
     void* m_object;
     void (*m_write)(void*, Span<uint8_t const>);
+    void (*m_write_with_format)(void*, Span<uint8_t const>, bool) = nullptr;
 };
 
 } // namespace Stream

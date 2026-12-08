@@ -20,6 +20,8 @@ struct WSClientNodeConfig
     String<DUCTA_CONFIG_MAX_STRING_LENGTH> path;
     String<DUCTA_CONFIG_MAX_STRING_LENGTH> subprotocol;
     String<DUCTA_CONFIG_MAX_STRING_LENGTH> format;
+    /* Keep control frames active when the node drops incoming messages. */
+    bool discard_incoming = false;
 };
 
 /* Connects to a WebSocket server. */
@@ -37,6 +39,7 @@ public:
     /* The returned bytes are valid until the next call to iterate() or release(). */
     Packets read() const;
     void write(Span<uint8_t const> packet);
+    void write(Span<uint8_t const> packet, bool text);
 
 private:
     Config m_config;
@@ -54,7 +57,8 @@ DEFINE_CONFIG(ducta::Network::WSClientNodeConfig,
     ("retry_frames", retry_frames),
     ("path", path),
     ("subprotocol", subprotocol),
-    ("format", format)
+    ("format", format),
+    ("discard_incoming", discard_incoming)
 );
 
 DEFINE_CONFIG_RULES(ducta::Network::WSClientNodeConfig,
